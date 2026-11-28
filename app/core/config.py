@@ -22,11 +22,13 @@ class Settings(BaseSettings):
     llm_provider: Literal["gemini"] = "gemini"
     gemini_api_key: SecretStr
     gemini_model: str = "gemini-3.8-flash"
-    gemini_timeout_seconds: float = 90.0
+    # Tried in order after GEMINI_MODEL when it stays overloaded (503) or rate-limited (429).
+    gemini_fallback_models: list[str] = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest"]
+    gemini_timeout_seconds: float = 45.0
     # Free tier is tight: serialize calls and keep a minimum gap between them.
     llm_max_concurrency: int = 1
     llm_min_interval_seconds: float = 4.0
-    llm_max_retries: int = 5
+    llm_max_retries: int = 2  # per model
 
     # Infra
     database_url: str = "postgresql+asyncpg://booking:booking@localhost:5432/booking"
