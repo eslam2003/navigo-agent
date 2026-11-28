@@ -44,8 +44,8 @@
 
 ## Status
 - [x] Phase 0: scaffolding, secrets, env, docker-compose
-- [ ] Phase 1: mock_site
-- [ ] Phase 2: bot and Gemini intent parsing
+- [x] Phase 1: mock_site (`uv run uvicorn mock_site.main:app --port 8001`, admin token `admin`)
+- [x] Phase 2: bot and Gemini intent parsing (`uv run python -m app.bot.main`)
 - [ ] Phase 3: Playwright adapter and encrypted sessions
 - [ ] Phase 4: LangGraph flow with confirmation buttons
 - [ ] Phase 5: Celery monitoring
@@ -54,5 +54,9 @@
 - [ ] Phase 8: full Dockerization
 
 ## Known issues
-- As of 2026-11-28, Gemini flash models often return 503 (high demand) or time out. The LLM client
-  must retry on 429 and 503 with exponential backoff.
+- As of 2026-11-28, `gemini-3.8-flash` (and 3.5 to 3.7) often return 503 or time out, while
+  `gemini-3.5-flash-lite` answers. The provider retries each model 2 times, then moves to
+  `GEMINI_FALLBACK_MODELS`. A circuit breaker skips a failed model for 10 minutes. If every model is
+  down, `heuristic_parse` keeps the bot usable.
+- Git commits: on Windows, use the Bash tool with a heredoc. PowerShell 5.1 does not pipe
+  here-strings to `git commit -F -`.
