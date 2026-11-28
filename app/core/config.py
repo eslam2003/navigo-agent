@@ -1,0 +1,54 @@
+"""Application settings. The ONLY place secrets are read from the environment."""
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # Telegram
+    telegram_bot_token: SecretStr
+    telegram_bot_username: str = "NaviGoAgentXBot"
+
+    # LLM
+    llm_provider: Literal["gemini"] = "gemini"
+    gemini_api_key: SecretStr
+    gemini_model: str = "gemini-3.8-flash"
+    gemini_timeout_seconds: float = 90.0
+    # Free tier is tight: serialize calls and keep a minimum gap between them.
+    llm_max_concurrency: int = 1
+    llm_min_interval_seconds: float = 4.0
+    llm_max_retries: int = 5
+
+    # Infra
+    database_url: str = "postgresql+asyncpg://booking:booking@localhost:5432/booking"
+    redis_url: str = "redis://localhost:6379/0"
+
+    # Security
+    encryption_key: SecretStr
+    storage_states_dir: str = "storage_states"
+
+    # Monitoring
+    monitor_min_interval_seconds: int = 300
+    monitor_jitter_ratio: float = 0.2
+    monitor_max_backoff_seconds: int = 3600
+
+    # Mock site (the only site allowed until the owner approves others)
+    mock_site_url: str = "http://localhost:8001"
+    allowed_site_hosts: list[str] = ["localhost", "127.0.0.1", "mock_site"]
+
+    # Browser
+    browser_headless: bool = True
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()  # type: ignore[call-arg]

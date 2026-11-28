@@ -1,0 +1,17 @@
+# Secrets
+.env
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Browser sessions (encrypted, but still never committed)
+storage_states/
+
+# Misc
+.DS_Store
+*.log
