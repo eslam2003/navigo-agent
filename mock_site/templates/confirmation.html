@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Booking confirmed{% endblock %}
+{% block content %}
+<h1>Booking confirmed</h1>
+<div class="ok" data-testid="confirmation">
+  <p>Reference: <strong data-testid="booking-ref">{{ ref }}</strong></p>
+  <p>{{ service.name }} on {{ slot.start.strftime("%Y-%m-%d %H:%M") }}</p>
+</div>
+<p><a href="/services">Back to services</a></p>
+{% endblock %}

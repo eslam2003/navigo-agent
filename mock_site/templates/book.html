@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Book{% endblock %}
+{% block content %}
+<h1>Book {{ service.name }}</h1>
+<p data-testid="slot-summary">{{ slot.start.strftime("%Y-%m-%d %H:%M") }}</p>
+{% if error %}<p class="error" data-testid="error">{{ error }}</p>{% endif %}
+<form method="post" action="/book/{{ slot.id }}" data-testid="book-form">
+  <label>Full name <input type="text" name="full_name" required data-testid="full-name"></label>
+  {% if service.fee %}
+  <label><input type="checkbox" name="confirm_payment" value="yes" data-testid="confirm-payment">
+    I confirm paying {{ service.fee }} EGP</label>
+  {% endif %}
+  <button type="submit" data-testid="book-submit">Confirm booking</button>
+</form>
+{% endblock %}

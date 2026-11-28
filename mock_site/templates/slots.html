@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{{ service.name }} slots{% endblock %}
+{% block content %}
+<h1>Available slots: {{ service.name }}</h1>
+<p><a href="/services">← All services</a></p>
+{% if slots %}
+<table data-testid="slots">
+  <tr><th>Date</th><th>Time</th><th></th></tr>
+  {% for s in slots %}
+  <tr data-testid="slot" data-slot-id="{{ s.id }}" data-start="{{ s.start.isoformat() }}">
+    <td>{{ s.start.strftime("%Y-%m-%d") }}</td>
+    <td>{{ s.start.strftime("%H:%M") }}</td>
+    <td><a href="/book/{{ s.id }}" data-testid="book-link">Book this slot</a></td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p data-testid="no-slots">No available slots for this service right now. Please check again later.</p>
+{% endif %}
+{% endblock %}

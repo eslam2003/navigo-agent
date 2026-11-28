@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Verification code{% endblock %}
+{% block content %}
+<h1>Enter verification code</h1>
+<p>We sent a 6-digit code to your phone.</p>
+{% if error %}<p class="error" data-testid="error">{{ error }}</p>{% endif %}
+<form method="post" action="/otp" data-testid="otp-form">
+  <label>Code <input type="text" name="code" inputmode="numeric" maxlength="6" data-testid="otp-input"></label>
+  <button type="submit" data-testid="otp-submit">Verify</button>
+</form>
+{% endblock %}

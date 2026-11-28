@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{% block title %}MockBook{% endblock %} · MockBook</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; color: #222; }
+    header { display: flex; justify-content: space-between; border-bottom: 1px solid #ddd; margin-bottom: 1rem; }
+    .error { color: #b00020; background: #fde7ea; padding: .5rem; border-radius: 4px; }
+    .ok { color: #0a6b2d; background: #e5f6ec; padding: .75rem; border-radius: 4px; }
+    table { width: 100%; border-collapse: collapse; } td, th { padding: .4rem; border-bottom: 1px solid #eee; text-align: left; }
+    form label { display: block; margin: .5rem 0; } input[type=text], input[type=password] { padding: .3rem; width: 16rem; }
+    button { padding: .4rem 1rem; cursor: pointer; }
+    .captcha { border: 1px dashed #999; padding: .5rem; margin: .5rem 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <h2><a href="/">MockBook</a></h2>
+    {% if user %}<p>Signed in as <strong data-testid="current-user">{{ user }}</strong> · <a href="/logout" data-testid="logout">Log out</a></p>{% endif %}
+  </header>
+  {% block content %}{% endblock %}
+</body>
+</html>

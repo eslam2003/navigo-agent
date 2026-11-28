@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block content %}
+<h1>Sign in</h1>
+{% if error %}<p class="error" data-testid="error">{{ error }}</p>{% endif %}
+<form method="post" action="/login" data-testid="login-form">
+  <label>Username <input type="text" name="username" data-testid="username" autocomplete="username"></label>
+  <label>Password <input type="password" name="password" data-testid="password" autocomplete="current-password"></label>
+  {% if captcha %}
+  <div class="captcha" data-testid="captcha">
+    <p>Security check: CAPTCHA required. Type the word <em>human</em>.</p>
+    <input type="text" name="captcha" data-testid="captcha-input">
+  </div>
+  {% endif %}
+  <button type="submit" data-testid="login-submit">Sign in</button>
+</form>
+{% endblock %}

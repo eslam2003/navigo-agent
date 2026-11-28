@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Services{% endblock %}
+{% block content %}
+<h1>Services</h1>
+<ul data-testid="services">
+  {% for s in services %}
+  <li data-testid="service" data-code="{{ s.code }}">
+    <a href="/services/{{ s.code }}/slots" data-testid="service-link-{{ s.code }}">{{ s.name }}</a>
+    {% if s.fee %}(fee: {{ s.fee }} EGP){% else %}(free){% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endblock %}
