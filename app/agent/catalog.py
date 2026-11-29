@@ -8,6 +8,10 @@ class ServiceDef:
     code: str
     name: str
     aliases: tuple[str, ...] = ()
+    name_ar: str = ""
+
+    def display(self, lang: str) -> str:
+        return self.name_ar if lang == "ar" and self.name_ar else self.name
 
 
 @dataclass(frozen=True)
@@ -23,9 +27,21 @@ MOCK_SITE = SiteDef(
     name="MockBook",
     adapter="playwright:mock",
     services=(
-        ServiceDef("passport", "Passport Renewal", ("passport", "جواز", "جواز السفر", "باسبور")),
-        ServiceDef("visa", "Visa Appointment", ("visa", "فيزا", "تأشيرة", "تاشيرة")),
-        ServiceDef("dental", "Dental Check-up", ("dental", "dentist", "teeth", "أسنان", "اسنان")),
+        ServiceDef(
+            "passport",
+            "Passport Renewal",
+            ("passport", "جواز", "جواز السفر", "باسبور"),
+            "تجديد جواز السفر",
+        ),
+        ServiceDef(
+            "visa", "Visa Appointment", ("visa", "فيزا", "تأشيرة", "تاشيرة"), "ميعاد الفيزا"
+        ),
+        ServiceDef(
+            "dental",
+            "Dental Check-up",
+            ("dental", "dentist", "teeth", "أسنان", "اسنان", "سنان"),
+            "كشف أسنان",
+        ),
     ),
 )
 

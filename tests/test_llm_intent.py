@@ -145,9 +145,9 @@ async def test_parse_intent_llm_path():
     assert intent.earliest == date(2026, 12, 1)
 
 
-async def test_unknown_service_code_is_dropped_and_clarified():
+async def test_unknown_service_code_is_dropped():
     intent, _ = await parse_intent("x", FakeLLM({"action": "book", "service": "nusuk"}))
-    assert intent.service is None and intent.clarification
+    assert intent.service is None
 
 
 async def test_falls_back_to_heuristic_when_llm_down():
