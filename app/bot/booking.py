@@ -1,0 +1,370 @@
+"""BookingCoordinator: glue between the chat, the LangGraph flow and the credential providers.
+
+Telegram-agnostic (talks to a `Notifier`), so the whole flow is testable without Telegram.
+
+Password handling (ChatCredentialProvider, testing only):
+- the password message never reaches the dialogue/LLM/history; it goes straight here,
+- the user's message and our prompt are deleted BEFORE the login call; failure is reported,
+- the value is passed to the provider for one login call and the reference is dropped,
+- only the encrypted storage_state is persisted (SessionStore).
+"""
+
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Protocol
+
+from app.adapters.registry import AdapterRegistry
+from app.agent.catalog import SITES
+from app.agent.conversation import ConversationStore
+from app.agent.credentials import (
+    CredentialProvider,
+    LoginContext,
+    LoginStep,
+    ProviderNotAllowed,
+    provider_for,
+)
+from app.agent.intent import BookingIntent
+from app.agent.requests import BookingRequest, RequestStore
+from app.agent.runner import BookingRunner, Outcome
+from app.bot.texts import date_text, fmt_slot, service_text, summary, t, time_text
+
+log = logging.getLogger(__name__)
+
+Buttons = list[list[tuple[str, str]]]  # rows of (label, callback_data)
+
+
+class Notifier(Protocol):
+    async def send(self, chat_id: int, text: str, buttons: Buttons | None = None) -> int: ...
+    async def send_photo(self, chat_id: int, photo: bytes, caption: str) -> int: ...
+    async def delete(self, chat_id: int, message_id: int) -> bool: ...
+
+
+# button action -> (interrupt type it answers, value to resume with)
+BUTTONS = {
+    "confirm": ("confirm_slot", "confirm"),
+    "reject": ("confirm_slot", "reject"),
+    "keep": ("confirm_slot", "keep_searching"),
+    "pay": ("confirm_payment", "confirm"),
+    "nopay": ("confirm_payment", "decline"),
+}
+
+
+def callback_data(task_id: str, action: str) -> str:
+    return f"bk:{task_id}:{action}"
+
+
+def parse_callback(data: str) -> tuple[str, str] | None:
+    parts = data.split(":")
+    if len(parts) != 3 or parts[0] != "bk" or parts[2] not in BUTTONS:
+        return None
+    return parts[1], parts[2]
+
+
+@dataclass
+class LoginSession:
+    request_id: str
+    chat_id: int
+    lang: str
+    provider: CredentialProvider
+    ctx: LoginContext
+    prompt_ids: list[int] = field(default_factory=list)
+
+
+class BookingCoordinator:
+    def __init__(
+        self,
+        runner: BookingRunner,
+        registry: AdapterRegistry,
+        requests: RequestStore,
+        conversations: ConversationStore,
+        notifier: Notifier,
+        provider_factory: Callable[[str], CredentialProvider] = provider_for,
+    ):
+        self.runner = runner
+        self.registry = registry
+        self.requests = requests
+        self.conversations = conversations
+        self.notifier = notifier
+        self.provider_factory = provider_factory
+        self.logins: dict[int, LoginSession] = {}
+        self._warned: set[int] = set()
+
+    # ------------------------------------------------------------------ entry points
+
+    async def start_request(
+        self, user_id: int, chat_id: int, intent: BookingIntent, full_name: str, lang: str
+    ) -> BookingRequest:
+        req, created = self.requests.create_or_get(user_id, intent)
+        self.conversations.get(user_id).request_id = req.id
+        if not created:
+            await self.notifier.send(
+                chat_id, t(lang, "already_active", status=self.status_text(user_id, lang))
+            )
+            return req
+        try:
+            out = await self.runner.start(req.task_id, user_id, req.intent, full_name)
+        except Exception:
+            log.exception("booking flow crashed for request %s", req.id)
+            await self._fail(req, chat_id, lang)
+            return req
+        await self._render(req, chat_id, lang, out)
+        return req
+
+    async def on_button(self, user_id: int, chat_id: int, data: str, lang: str) -> str:
+        """Handle an inline button press; returns the short callback answer text."""
+        parsed = parse_callback(data)
+        req = self.requests.get(parsed[0]) if parsed else None
+        if not parsed or req is None or req.user_id != user_id or not req.active:
+            return t(lang, "btn_expired")
+        expect, value = BUTTONS[parsed[1]]
+        try:
+            out = await self.runner.resume(req.task_id, value, expect=expect)
+        except Exception:
+            log.exception("resume failed for request %s", req.id)
+            await self._fail(req, chat_id, lang)
+            return t(lang, "btn_done")
+        if out is None:  # pressed twice, or the flow already moved on
+            return t(lang, "btn_expired")
+        await self._render(req, chat_id, lang, out)
+        return t(lang, "btn_done")
+
+    async def button_is_current(self, user_id: int, data: str) -> bool:
+        parsed = parse_callback(data)
+        req = self.requests.get(parsed[0]) if parsed else None
+        if not parsed or req is None or req.user_id != user_id or not req.active:
+            return False
+        waiting = await self.runner.waiting_for(req.task_id)
+        return waiting is not None and waiting.get("type") == BUTTONS[parsed[1]][0]
+
+    def is_duplicate(self, user_id: int, intent: BookingIntent | None) -> bool:
+        return intent is not None and self.requests.find_active(user_id, intent) is not None
+
+    def has_login(self, user_id: int) -> bool:
+        return user_id in self.logins
+
+    async def handle_login_input(
+        self, user_id: int, chat_id: int, message_id: int, value: str
+    ) -> None:
+        s = self.logins[user_id]
+        if s.ctx.awaiting == "password":
+            # Delete before using it; tell the user if we couldn't.
+            user_deleted = await self.notifier.delete(chat_id, message_id)
+            for pid in s.prompt_ids:
+                await self.notifier.delete(chat_id, pid)
+            s.prompt_ids.clear()
+            if not user_deleted:
+                await self.notifier.send(chat_id, t(s.lang, "delete_failed"))
+        try:
+            step = await s.provider.submit(s.ctx, value)
+        except Exception:
+            log.exception("login step failed for user %s", user_id)  # no value in the log
+            step = LoginStep("failed", error="error")
+        finally:
+            value = ""  # drop our reference to the (possibly secret) input
+        await self._show_login_step(user_id, s, step)
+
+    async def mark_monitoring(self, user_id: int) -> None:
+        ctx = self.conversations.get(user_id)
+        req = self.requests.get(ctx.request_id) if ctx.request_id else None
+        if req is not None:
+            req.intent.monitor_if_none = True
+            self.requests.update(req.id, status="monitoring_pending")
+        elif ctx.intent is not None:
+            req, _ = self.requests.create_or_get(user_id, ctx.intent)
+            self.requests.update(req.id, status="monitoring_pending")
+
+    async def cancel_all(self, user_id: int) -> int:
+        n = 0
+        for req in self.requests.active(user_id):
+            self.requests.update(req.id, status="cancelled")
+            await self.registry.close(req.task_id)
+            n += 1
+        self.logins.pop(user_id, None)
+        return n
+
+    def status_text(self, user_id: int, lang: str) -> str:
+        active = self.requests.active(user_id)
+        ctx = self.conversations.get(user_id)
+        lines = []
+        if active:
+            lines.append(t(lang, "status_head"))
+            for n, r in enumerate(active, 1):
+                i = r.intent
+                monitor = (
+                    t(lang, "mon_on")
+                    if r.status == "monitoring"
+                    else t(lang, "mon_pending")
+                    if i.monitor_if_none or r.status == "monitoring_pending"
+                    else t(lang, "mon_off")
+                )
+                tt = time_text(i.model_copy(update={"language": lang}))
+                lines.append(
+                    t(
+                        lang,
+                        "status_item",
+                        n=n,
+                        service=service_text(i, lang),
+                        date=date_text(i.model_copy(update={"language": lang})),
+                        time=f" ({tt})" if tt else "",
+                        monitor=monitor,
+                        state=t(lang, f"st_{r.status}"),
+                    )
+                )
+        if ctx.intent is not None and not ctx.finalized and ctx.intent.service:
+            draft = ctx.intent.model_copy(update={"language": lang})
+            lines.append(t(lang, "status_draft", summary=summary(draft)))
+        return "\n\n".join(lines) if lines else t(lang, "status_empty")
+
+    # ------------------------------------------------------------------ rendering
+
+    async def _render(self, req: BookingRequest, chat_id: int, lang: str, out: Outcome) -> None:
+        w = out.waiting_for
+        if w is not None:
+            kind = w["type"]
+            if kind == "login_required":
+                self.requests.update(req.id, status="awaiting_login")
+                await self._begin_login(req, chat_id, lang)
+            elif kind == "confirm_slot":
+                self.requests.update(req.id, status="awaiting_confirmation")
+                await self._offer_slot(req, chat_id, lang, w["slot"])
+            elif kind == "confirm_payment":
+                self.requests.update(req.id, status="awaiting_payment")
+                await self.notifier.send(
+                    chat_id,
+                    t(lang, "payment_q", amount=w.get("amount") or "?"),
+                    [[
+                        (t(lang, "btn_pay"), callback_data(req.task_id, "pay")),
+                        (t(lang, "btn_nopay"), callback_data(req.task_id, "nopay")),
+                    ]],
+                )  # fmt: skip
+            return
+
+        status, state = out.state.get("status"), out.state
+        if status == "booked":
+            b = state["booking"]
+            self.requests.update(req.id, status="booked", booking_ref=b["ref"])
+            if b.get("duplicate"):
+                await self.notifier.send(chat_id, t(lang, "booked_dup", ref=b["ref"]))
+            else:
+                when = fmt_slot(datetime.fromisoformat(b["slot"]["start"]), lang)
+                await self.notifier.send(
+                    chat_id,
+                    t(
+                        lang,
+                        "booked",
+                        ref=b["ref"],
+                        service=service_text(req.intent, lang),
+                        when=when,
+                    ),
+                )
+        elif status == "monitoring_pending":
+            self.requests.update(req.id, status="monitoring_pending")
+            await self.notifier.send(chat_id, t(lang, "monitoring_saved_auto"))
+        elif status == "no_slots":
+            self.requests.update(req.id, status="no_slots")
+            ctx = self.conversations.get(req.user_id)
+            ctx.request_id, ctx.pending = req.id, "offer_monitor"
+            ctx.intent = req.intent.model_copy()
+            await self.notifier.send(chat_id, t(lang, "no_slots_offer"))
+        elif status == "rejected":
+            self.requests.update(req.id, status="cancelled")
+            await self.notifier.send(chat_id, t(lang, "rejected"))
+        elif status == "cancelled":
+            self.requests.update(req.id, status="cancelled")
+            err = state.get("error")
+            key = "payment_declined" if err == "payment_declined" else "login_cancelled"
+            await self.notifier.send(chat_id, t(lang, key))
+        else:
+            log.warning(
+                "request %s ended with status=%s error=%s", req.id, status, state.get("error")
+            )
+            await self._fail(req, chat_id, lang)
+
+    async def _offer_slot(self, req: BookingRequest, chat_id: int, lang: str, slot: dict) -> None:
+        when = fmt_slot(datetime.fromisoformat(slot["start"]), lang)
+        await self.notifier.send(
+            chat_id,
+            t(lang, "slot_offer", service=service_text(req.intent, lang), when=when),
+            [
+                [
+                    (t(lang, "btn_confirm"), callback_data(req.task_id, "confirm")),
+                    (t(lang, "btn_reject"), callback_data(req.task_id, "reject")),
+                ],
+                [(t(lang, "btn_keep"), callback_data(req.task_id, "keep"))],
+            ],
+        )
+
+    async def _fail(self, req: BookingRequest, chat_id: int, lang: str) -> None:
+        self.requests.update(req.id, status="failed")
+        self.logins.pop(req.user_id, None)
+        await self.registry.close(req.task_id)
+        await self.notifier.send(chat_id, t(lang, "failed"))
+
+    # ------------------------------------------------------------------ login
+
+    async def _begin_login(self, req: BookingRequest, chat_id: int, lang: str) -> None:
+        site = req.intent.site
+        provider = self.provider_factory(site)
+        adapter = await self.registry.get(req.task_id, req.user_id, site)
+        lctx = LoginContext(user_id=req.user_id, site=site, adapter=adapter)
+        try:
+            step = await provider.start(lctx)
+        except (ProviderNotAllowed, NotImplementedError):
+            await self.notifier.send(chat_id, t(lang, "provider_not_allowed"))
+            await self.runner.resume(req.task_id, "cancel", expect="login_required")
+            self.requests.update(req.id, status="failed")
+            return
+        if provider.name == "chat" and req.user_id not in self._warned:
+            self._warned.add(req.user_id)
+            await self.notifier.send(chat_id, t(lang, "test_mode_warning"))
+        session = LoginSession(req.id, chat_id, lang, provider, lctx)
+        self.logins[req.user_id] = session
+        await self._show_login_step(req.user_id, session, step)
+
+    async def _show_login_step(self, user_id: int, s: LoginSession, step: LoginStep) -> None:
+        req = self.requests.get(s.request_id)
+        if req is None or not req.active:
+            self.logins.pop(user_id, None)
+            return
+        lang = s.lang
+        if step.kind == "ask":
+            if step.error in ("bad_credentials", "wrong_otp"):
+                text = t(lang, step.error)
+            elif step.field == "username":
+                text = t(lang, "ask_username", site=SITES[req.intent.site].name)
+            elif step.field == "password":
+                again = s.ctx.captcha_answer is not None  # password re-asked after a CAPTCHA
+                text = t(lang, "ask_password_again" if again else "ask_password")
+            elif step.field == "otp":
+                text = t(lang, "ask_otp")
+            else:
+                text = t(lang, "ask_captcha")
+            if step.photo:
+                mid = await self.notifier.send_photo(s.chat_id, step.photo, text)
+            else:
+                mid = await self.notifier.send(s.chat_id, text)
+            s.prompt_ids = [mid]
+            return
+
+        self.logins.pop(user_id, None)
+        if step.kind == "failed":
+            await self.notifier.send(s.chat_id, t(lang, "login_failed"))
+            await self.runner.resume(req.task_id, "cancel", expect="login_required")
+            self.requests.update(req.id, status="failed")
+            await self.registry.close(req.task_id)
+            return
+
+        # done: persist ONLY the encrypted browser session, then continue the flow
+        await self.registry.save_session(req.task_id, user_id, req.intent.site)
+        await self.notifier.send(s.chat_id, t(lang, "login_ok"))
+        self.requests.update(req.id, status="searching")
+        try:
+            out = await self.runner.resume(req.task_id, "session_ready", expect="login_required")
+        except Exception:
+            log.exception("resume after login failed for request %s", req.id)
+            await self._fail(req, s.chat_id, lang)
+            return
+        if out is not None:
+            await self._render(req, s.chat_id, lang, out)

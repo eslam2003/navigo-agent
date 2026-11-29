@@ -23,6 +23,47 @@
 - Pre-commit hook `scripts/check_secrets.py` blocks commits that contain `.env` secret values.
   Enable it with `git config core.hooksPath .githooks`.
 
+## Login / credentials (`app/agent/credentials.py`)
+- The booking flow only needs "a valid session exists". How the session is obtained is up to a
+  pluggable `CredentialProvider`, selected by `provider_for(site)`. Swapping providers never
+  touches the graph or the coordinator.
+- `ChatCredentialProvider` is for **testing only**, and the code restricts it to `allowed_sites =
+  {"mock"}`.
+  - It asks for the username, then the password, in separate messages.
+  - The password message and the bot's password prompt are deleted before the login call. If
+    deletion fails, the user is told.
+  - The password is used for one `adapter.login()` call and never stored, logged, or put in
+    graph state.
+  - The user sees a test-mode warning once.
+  - When the session expires, it asks again.
+- `InteractiveLoginProvider` is a **stub** for real sites, with a TODO in its docstring.
+  - The user logs in themselves in a headed browser, including OTP and CAPTCHA.
+  - Afterwards only the encrypted `storage_state` is saved, so no password passes through our
+    system.
+  - It must be implemented before any real site is approved.
+- Login happens outside LangGraph. The graph interrupts with `login_required`, and the
+  coordinator drives the provider on the same live adapter (`AdapterRegistry`). The coordinator
+  then resumes the graph with `"session_ready"`. Graph checkpoints never contain credentials, and
+  a test asserts this.
+
+## Booking flow (Phase 4)
+- `app/agent/graph.py` holds the LangGraph state machine. Every user decision is an
+  `interrupt()`: `login_required`, `confirm_slot`, `confirm_payment`. Nodes re-run on resume, so
+  they must stay idempotent:
+  - `book` checks the `BookingLedger` key `(user, service, slot)` first.
+  - `book` stops for payment BEFORE it submits the form.
+- `app/agent/runner.py` provides `BookingRunner.resume(task, value, expect=…)`. It returns None
+  when the task isn't waiting for that interrupt, which is how double button presses are handled.
+- `app/bot/booking.py` holds `BookingCoordinator`, which is Telegram-agnostic. It talks to the
+  `Notifier` protocol, and `app/bot/notifier.py` provides the aiogram implementation.
+- Finalization is idempotent: `RequestStore.create_or_get` dedupes an active request with the
+  same `(user, site, service, dates, time)`.
+- Monitoring isn't live yet. Requests wait in status `monitoring_pending`, and Phase 5 must pick
+  them up automatically. User texts must say "saved, monitoring starts once enabled", never
+  "you're registered in monitoring".
+- Language: the first contact uses Telegram `language_code`. After that the bot follows the
+  language the user writes in. Commands are localized.
+
 ## Conventions
 - Python 3.12 via uv. Use `uv add` and `uv sync`; never pip.
 - Async everywhere (aiogram, SQLAlchemy async, Playwright async).
@@ -50,7 +91,9 @@
     in `app/bot/dialogue.py`. All texts are in `app/bot/texts.py`: Egyptian Arabic, never MSA,
     never LLM-written.
 - [x] Phase 3: Playwright adapter (`app/adapters/mock_playwright.py`) and Fernet session store
-- [ ] Phase 4: LangGraph flow with confirmation buttons
+- [x] Phase 4: LangGraph flow with confirmation buttons, chat login, idempotent requests
+  - In-memory stores (requests, ledger, checkpointer, conversations) move to Postgres in
+    Phase 7.
 - [ ] Phase 5: Celery monitoring
 - [ ] Phase 6: browser-use adapter
 - [ ] Phase 7: DB persistence, idempotency, audit log
@@ -68,5 +111,8 @@
   "Access is denied". Run them from the Bash tool instead.
 - Chromium: `uv run playwright install chromium` must show "downloaded to …". A stale
   `ms-playwright\__dirlock` once made it exit 0 without installing anything.
+- `uv run` sometimes fails with "permission denied" or is very slow, probably antivirus
+  scanning. Use `.venv/Scripts/python.exe -m pytest` and `.venv/Scripts/ruff.exe` directly.
+- In Bash, heredocs piped to python garble non-ASCII text. Edit Arabic text with the Edit tool.
 - Only one bot instance may poll at a time. Stop the old `python -m app.bot.main` before
   starting a new one.

@@ -50,7 +50,7 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 
 [tool.ruff.lint.per-file-ignores]
 # Tests call the local mock site admin API synchronously; that is fine.
-"tests/**" = ["ASYNC210"]
+"tests/**" = ["ASYNC210", "RUF059"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

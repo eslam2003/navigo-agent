@@ -1,6 +1,6 @@
 """All user-facing bot text. Arabic is Egyptian colloquial — never MSA ("عذراً، كيف يمكنني")."""
 
-from datetime import date
+from datetime import date, datetime
 
 from app.agent.catalog import SITES, find_service
 from app.agent.intent import BookingIntent
@@ -16,7 +16,7 @@ T = {
             "• «احجزلي أقرب ميعاد تجديد جواز سفر، ولو مفيش راقب وبلّغني»\n"
             "• «عايز كشف أسنان الأسبوع الجاي الصبح»\n\n"
             "مش هحجز ولا هدفع أي حاجة غير لما تدوس «تأكيد» بنفسك.\n"
-            "الأوامر: /help /status /reset\n\nالخدمات المتاحة:\n{services}"
+            "الأوامر: /help /status /cancel /reset\n\nالخدمات المتاحة:\n{services}"
         ),
         "processing": "جاري المعالجة… ⏳",
         "ask_service": "تمام 👌 بس قولّي الأول عايز تحجز في أنهي خدمة؟\n{services}",
@@ -25,31 +25,85 @@ T = {
         "f_service": "• الخدمة: {v}",
         "f_date": "• الميعاد: {v}",
         "f_time": "• الوقت: {v}",
-        "f_monitor": "• لو مفيش مواعيد: هراقبلك وأبلّغك",
+        "f_monitor": "• لو مفيش مواعيد: أحفظ طلبك وأراقبلك",
         "nearest": "أقرب ميعاد متاح",
         "confirm_q": "مظبوط كده؟ (اكتب «اه» أو قولّي أغيّر إيه)",
-        "next_step": (
-            "الخطوة الجاية: هدخل موقع الحجز بحسابك، وأدوّر على المواعيد المتاحة، "
-            "وأبعتلك أنسب ميعاد تأكّده بنفسك قبل ما أحجز أي حاجة.\n"
-            "⏳ الحجز الأوتوماتيك لسه بيتجهّز وهيشتغل قريب جداً."
+        "starting": (
+            "تمام 🚀 ببدأ دلوقتي: هدخل موقع الحجز وأدوّر على المواعيد.\n"
+            "مش هحجز أي حاجة غير لما تأكّد بنفسك."
         ),
-        "offer_monitor": ("تحب أسجّلك في المراقبة؟ أول ما ميعاد يفضى هبلّغك على طول. (اه / لا)"),
-        "monitor_noted": "وسجّلت إنك عايز مراقبة لو مفيش مواعيد 👍",
+        "closing": "العفو 🙏 لو احتجت أي حاجة تانية قولّي.",
+        "already_active": "الطلب ده شغال بالفعل 👍 مش هكرره.\n{status}",
         "monitor_saved": (
-            "تمام، سجّلتك في المراقبة 👍 أول ما خاصية المراقبة تتفعّل هتشتغل على طلبك "
-            "وهبلّغك أول ما ميعاد يظهر."
+            "تمام، طلبك محفوظ 👍 المراقبة لسه بتتجهّز، وأول ما تتفعّل هتبدأ تلقائي على طلبك "
+            "وأبلّغك أول ما ميعاد يفضى."
         ),
         "no_monitor": "ماشي، مش هراقب. لو احتجت حاجة قولّي.",
         "what_to_change": "ماشي، قولّي أغيّر إيه بالظبط؟ (الخدمة، اليوم، ولا الوقت)",
-        "availability_not_yet": (
-            "لسه مقدرش أشوف المواعيد المتاحة على الموقع بنفسي، الخاصية دي هتشتغل قريب."
-        ),
         "unknown": ("معلش مش فاهم قصدك 😅 قولّي عايز تحجز إيه، مثلاً: «احجزلي أقرب ميعاد كشف أسنان»"),
         "status_empty": "مفيش طلبات شغالة دلوقتي.",
-        "status_pending": "طلبك الحالي:\n{summary}",
+        "status_head": "طلباتك الشغالة:",
+        "status_item": "{n}) {service} — {date}{time}\n   المراقبة: {monitor}\n   الحالة: {state}",
+        "status_draft": "وعندك طلب لسه ما أكّدتوش:\n{summary}",
+        "mon_pending": "مطلوبة (هتبدأ تلقائي أول ما تتفعّل)",
+        "mon_on": "شغالة",
+        "mon_off": "لأ",
+        "st_searching": "بدوّر على مواعيد",
+        "st_awaiting_login": "مستني تسجيل الدخول",
+        "st_awaiting_confirmation": "لقيت ميعاد ومستني تأكيدك",
+        "st_awaiting_payment": "مستني موافقتك على الدفع",
+        "st_monitoring_pending": "محفوظ ومستني المراقبة تتفعّل",
+        "st_monitoring": "براقب المواعيد",
         "cancelled": "تمام، لغيت الطلب. لو عايز حاجة تانية قولّي.",
+        "nothing_to_cancel": "مفيش طلبات شغالة ألغيها.",
         "reset": "تمام، بدأنا من الأول 👌",
         "heuristic_note": "(الذكاء الاصطناعي عليه ضغط دلوقتي، ففهمت طلبك بطريقة مبسطة.)",
+        # ---- login (chat credentials: testing only)
+        "test_mode_warning": (
+            "⚠️ تنبيه: تسجيل الدخول بالباسورد هنا في الشات ده للتجربة بس على موقع الاختبار.\n"
+            "مش هخزّن الباسورد ولا هكتبه في أي لوج، وهمسح رسالته على طول.\n"
+            "للمواقع الحقيقية هنستخدم طريقة تسجّل فيها دخولك انت بنفسك."
+        ),
+        "ask_username": "محتاج أسجّل دخول على {site} بحسابك. ابعتلي اسم المستخدم:",
+        "ask_password": "تمام. ابعتلي الباسورد (همسح رسالتك على طول):",
+        "ask_password_again": "تمام. ابعتلي الباسورد تاني عشان أكمّل (مش بخزّنه):",
+        "ask_otp": "الموقع بعت كود تأكيد (OTP) على موبايلك. ابعتهولي:",
+        "ask_captcha": "الموقع طالب CAPTCHA. حلّها انت من الصورة دي وابعتلي الإجابة:",
+        "bad_credentials": "اسم المستخدم أو الباسورد غلط. نجرب تاني، ابعت اسم المستخدم:",
+        "wrong_otp": "الكود ده غلط، ابعته تاني:",
+        "login_failed": "معلش، تسجيل الدخول ما نجحش بعد كذا محاولة. ابعت طلبك تاني لما تحب نجرب.",
+        "login_ok": "دخلت ✅ بدوّر على المواعيد…",
+        "delete_failed": "⚠️ مقدرتش أمسح رسالة الباسورد من الشات. امسحها انت من فضلك.",
+        "provider_not_allowed": (
+            "الموقع ده لسه مش متاح للدخول من هنا. محتاجين موافقة وطريقة دخول آمنة الأول."
+        ),
+        # ---- booking flow
+        "slot_offer": "لقيت ميعاد 🎯\n{service}\n📅 {when}\n\nأحجزه؟",
+        "btn_confirm": "✅ تأكيد",
+        "btn_reject": "❌ رفض",
+        "btn_keep": "🔄 دوّر على غيره",
+        "payment_q": (
+            "⚠️ الخدمة دي ليها رسوم: {amount}\nمش هدفع أي حاجة غير بموافقتك. توافق على الدفع؟"
+        ),
+        "btn_pay": "💳 أوافق على الدفع",
+        "btn_nopay": "إلغاء",
+        "booked": "تم الحجز ✅\nرقم الحجز: {ref}\n{service}\n📅 {when}",
+        "booked_dup": "الميعاد ده محجوز لك بالفعل ✅ رقم الحجز: {ref}",
+        "no_slots_offer": (
+            "مفيش مواعيد متاحة دلوقتي للطلب ده 😕\n"
+            "تحب أحفظ طلبك؟ أول ما المراقبة تتفعّل هتبدأ تلقائي وأبلّغك أول ما ميعاد يفضى. "
+            "(اه / لا)"
+        ),
+        "monitoring_saved_auto": (
+            "مفيش مواعيد مناسبة دلوقتي. طلبك محفوظ 👍 والمراقبة هتبدأ تلقائي أول ما تتفعّل، "
+            "وهبلّغك أول ما ميعاد يفضى."
+        ),
+        "rejected": "تمام، مش هحجز الميعاد ده. لو عايز حاجة تانية قولّي.",
+        "payment_declined": "تمام، لغيت الحجز ومدفعتش أي حاجة.",
+        "login_cancelled": "تمام، وقفت الطلب.",
+        "failed": "معلش حصلت مشكلة وأنا بحجز 😕 جرب تاني كمان شوية.",
+        "btn_done": "تمام 👍",
+        "btn_expired": "الزرار ده اتنفّذ قبل كده أو خلص وقته.",
     },
     "en": {
         "help": (
@@ -58,7 +112,7 @@ T = {
             '• "Book the nearest passport renewal slot; if none, monitor and notify me"\n'
             '• "Dental check-up next week, mornings"\n\n'
             "I never book or pay without you pressing Confirm.\n"
-            "Commands: /help /status /reset\n\nAvailable services:\n{services}"
+            "Commands: /help /status /cancel /reset\n\nAvailable services:\n{services}"
         ),
         "processing": "Processing… ⏳",
         "ask_service": "Sure 👌 Which service do you want to book?\n{services}",
@@ -67,33 +121,88 @@ T = {
         "f_service": "• Service: {v}",
         "f_date": "• Date: {v}",
         "f_time": "• Time: {v}",
-        "f_monitor": "• If nothing is free: I'll monitor and notify you",
+        "f_monitor": "• If nothing is free: save the request and monitor",
         "nearest": "nearest available",
         "confirm_q": 'Is that right? (reply "yes" or tell me what to change)',
-        "next_step": (
-            "Next step: I'll log in to the booking site with your account, look for free slots, "
-            "and send you the best one to confirm yourself before anything is booked.\n"
-            "⏳ Automatic booking is being finished and will be available very soon."
+        "starting": (
+            "On it 🚀 I'll log in to the booking site and look for slots.\n"
+            "Nothing gets booked until you confirm."
         ),
-        "offer_monitor": "Want me to monitor and notify you as soon as a slot opens? (yes / no)",
-        "monitor_noted": "I've noted that you want monitoring if nothing is free 👍",
+        "closing": "You're welcome 🙏 Tell me if you need anything else.",
+        "already_active": "That request is already in progress 👍 I won't duplicate it.\n{status}",
         "monitor_saved": (
-            "Done, you're on the monitoring list 👍 As soon as monitoring goes live it will run "
-            "for your request and notify you when a slot appears."
+            "Done, your request is saved 👍 Monitoring is still being set up; once it's enabled it "
+            "will start automatically and notify you when a slot opens."
         ),
         "no_monitor": "OK, no monitoring. Just tell me if you need anything.",
         "what_to_change": "OK, what should I change? (service, day, or time)",
-        "availability_not_yet": (
-            "I can't check live availability on the site yet; that's coming soon."
-        ),
         "unknown": (
             'Sorry, I didn\'t get that 😅 Tell me what to book, e.g. "nearest dental check-up".'
         ),
         "status_empty": "You have no active requests.",
-        "status_pending": "Your current request:\n{summary}",
+        "status_head": "Your active requests:",
+        "status_item": (
+            "{n}) {service} — {date}{time}\n   Monitoring: {monitor}\n   Status: {state}"
+        ),
+        "status_draft": "And a request you haven't confirmed yet:\n{summary}",
+        "mon_pending": "requested (starts automatically once enabled)",
+        "mon_on": "running",
+        "mon_off": "no",
+        "st_searching": "looking for slots",
+        "st_awaiting_login": "waiting for login",
+        "st_awaiting_confirmation": "found a slot, waiting for your confirmation",
+        "st_awaiting_payment": "waiting for your payment approval",
+        "st_monitoring_pending": "saved, waiting for monitoring to be enabled",
+        "st_monitoring": "monitoring slots",
         "cancelled": "OK, request cancelled.",
+        "nothing_to_cancel": "You have no active requests to cancel.",
         "reset": "OK, starting over 👌",
         "heuristic_note": "(The AI is busy right now, so I used a simpler parser.)",
+        "test_mode_warning": (
+            "⚠️ Note: logging in with a password in this chat is for testing on the mock site only."
+            "\nI never store or log the password and I delete that message right away.\n"
+            "Real sites will use a flow where you log in yourself."
+        ),
+        "ask_username": "I need to log in to {site} with your account. Send your username:",
+        "ask_password": "Thanks. Now send your password (I'll delete the message right away):",
+        "ask_password_again": "Thanks. Please send the password again to continue (not stored):",
+        "ask_otp": "The site sent a verification code (OTP) to your phone. Send it here:",
+        "ask_captcha": "The site shows a CAPTCHA. Please solve it from this image and reply:",
+        "bad_credentials": "Wrong username or password. Let's retry — send your username:",
+        "wrong_otp": "That code is wrong, please send it again:",
+        "login_failed": "Sorry, login failed after several attempts. Try again later.",
+        "login_ok": "Logged in ✅ Looking for slots…",
+        "delete_failed": "⚠️ I couldn't delete your password message. Please delete it yourself.",
+        "provider_not_allowed": (
+            "Logging in to this site from here isn't enabled yet; it needs approval and a safe "
+            "login method first."
+        ),
+        "slot_offer": "Found a slot 🎯\n{service}\n📅 {when}\n\nBook it?",
+        "btn_confirm": "✅ Confirm",
+        "btn_reject": "❌ Reject",
+        "btn_keep": "🔄 Keep searching",
+        "payment_q": (
+            "⚠️ This service has a fee: {amount}\nI won't pay anything without your approval. "
+            "Approve the payment?"
+        ),
+        "btn_pay": "💳 Approve payment",
+        "btn_nopay": "Cancel",
+        "booked": "Booked ✅\nReference: {ref}\n{service}\n📅 {when}",
+        "booked_dup": "This slot is already booked for you ✅ Reference: {ref}",
+        "no_slots_offer": (
+            "No slots available right now 😕\nShall I save your request? Once monitoring is "
+            "enabled it will start automatically and notify you. (yes / no)"
+        ),
+        "monitoring_saved_auto": (
+            "No matching slots right now. Your request is saved 👍 Monitoring will start "
+            "automatically once enabled, and I'll notify you when a slot opens."
+        ),
+        "rejected": "OK, I won't book that slot. Tell me if you need anything else.",
+        "payment_declined": "OK, booking cancelled and nothing was paid.",
+        "login_cancelled": "OK, I stopped the request.",
+        "failed": "Sorry, something went wrong while booking 😕 Please try again in a bit.",
+        "btn_done": "OK 👍",
+        "btn_expired": "This button was already used or has expired.",
     },
 }
 
@@ -112,6 +221,10 @@ def fmt_date(d: date, lang: str) -> str:
     return d.strftime("%a %d %b")
 
 
+def fmt_slot(start: datetime, lang: str) -> str:
+    return f"{fmt_date(start.date(), lang)} — {start:%H:%M}"
+
+
 def date_text(i: BookingIntent) -> str:
     lang = i.language
     if i.earliest and i.latest:
@@ -127,17 +240,22 @@ def date_text(i: BookingIntent) -> str:
     return t(lang, "nearest")
 
 
-def service_text(i: BookingIntent) -> str:
+def time_text(i: BookingIntent) -> str:
+    if i.time_of_day == "any":
+        return ""
+    return _TIME_AR[i.time_of_day] if i.language == "ar" else i.time_of_day
+
+
+def service_text(i: BookingIntent, lang: str | None = None) -> str:
     svc = find_service(i.service, i.site)
-    return svc.display(i.language) if svc else (i.service_text or "—")
+    return svc.display(lang or i.language) if svc else (i.service_text or "—")
 
 
 def summary(i: BookingIntent) -> str:
     lang = i.language
     lines = [t(lang, "f_service", v=service_text(i)), t(lang, "f_date", v=date_text(i))]
     if i.time_of_day != "any":
-        v = _TIME_AR[i.time_of_day] if lang == "ar" else i.time_of_day
-        lines.append(t(lang, "f_time", v=v))
+        lines.append(t(lang, "f_time", v=time_text(i)))
     if i.monitor_if_none:
         lines.append(t(lang, "f_monitor"))
     return "\n".join(lines)

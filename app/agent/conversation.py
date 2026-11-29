@@ -17,12 +17,18 @@ class Turn:
     text: str
 
 
+Effect = Literal["start_booking", "monitor_request", "status", "cancel"]
+
+
 @dataclass
 class ConversationContext:
     intent: BookingIntent | None = None
     pending: Pending | None = None
     history: list[Turn] = field(default_factory=list)
     updated_at: float = field(default_factory=time.monotonic)
+    finalized: bool = False  # the current intent was confirmed and handed to the booking flow
+    request_id: str | None = None  # request the conversation is about (e.g. monitoring offer)
+    effect: Effect | None = None  # set by the dialogue, consumed (and cleared) by the bot layer
 
     def add(self, role: Literal["user", "bot"], text: str) -> None:
         self.history.append(Turn(role, text))
@@ -64,6 +70,11 @@ _YES = {
     "ok", "okay", "yes", "yep", "yeah", "y", "correct", "sure", "right", "exactly", "👍", "✅",
 }  # fmt: skip
 _NO = {"لا", "لأ", "لاء", "لاا", "no", "nope", "nah", "n", "غلط", "👎", "❌"}
+_THANKS = {
+    "شكرا", "شكراً", "متشكر", "متشكرين", "مرسي", "ميرسي", "تسلم", "تسلملي", "حبيبي", "جزاك",
+    "الله", "خيرا", "خير", "يا", "باشا", "معلم", "كتير", "جدا", "thanks", "thank", "you", "thx",
+    "ty", "great", "perfect", "cool", "nice", "🙏", "❤️", "♥", "🌹",
+}  # fmt: skip
 _NO_PHRASES = ("مش مظبوط", "مش كده", "مش صح", "not right", "not correct", "that's wrong")
 _PUNCT = re.compile(r"[^\w\s👍✅👎❌]", re.UNICODE)
 
@@ -87,3 +98,13 @@ def classify_reply(text: str) -> Literal["yes", "no"] | None:
     if toks[0] in _NO and all(t in _NO or t in {"خلاص", "شكرا"} for t in toks):
         return "no"
     return None
+
+
+def is_acknowledgement(text: str) -> bool:
+    """'تمام', 'ماشي', 'شكراً', 'ok', 'thanks' … — a closing remark, not a new request."""
+    if "?" in text or "؟" in text:
+        return False
+    toks = _tokens(text)
+    if not toks or len(toks) > 6:
+        return False
+    return all(t in _YES or t in _THANKS for t in toks)

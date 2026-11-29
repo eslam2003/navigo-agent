@@ -5,13 +5,18 @@ from datetime import date
 
 import pytest
 
-from app.agent.conversation import ConversationContext, ConversationStore, classify_reply
+from app.agent.conversation import (
+    ConversationContext,
+    ConversationStore,
+    classify_reply,
+    is_acknowledgement,
+)
 from app.agent.llm import LLMError
 from app.bot.dialogue import respond
 from app.bot.texts import T
 
 TODAY = date(2026, 11, 28)  # Saturday
-MSA = ["عذراً", "كيف يمكنني", "يرجى", "الرجاء", "هل تود", "سوف"]
+MSA = ["عذراً", "كيف يمكنني", "يرجى", "الرجاء", "هل تود", "سوف", "لقد قمت"]
 
 
 class ScriptedLLM:
@@ -33,10 +38,8 @@ class ScriptedLLM:
 
 class DownLLM:
     name = "down"
-    calls = 0
 
     async def generate_json(self, system, prompt):
-        self.calls += 1
         raise LLMError("503")
 
 
@@ -66,6 +69,24 @@ def test_classify_reply(text, expected):
     assert classify_reply(text) == expected
 
 
+@pytest.mark.parametrize(
+    ("text", "ack"),
+    [
+        ("تمام", True),
+        ("ماشي", True),
+        ("شكراً", True),
+        ("شكرا جدا", True),
+        ("تسلم يا باشا", True),
+        ("ok thanks", True),
+        ("thank you", True),
+        ("تمام امتي؟", False),
+        ("خليها بكرة", False),
+    ],
+)
+def test_acknowledgement(text, ack):
+    assert is_acknowledgement(text) is ack
+
+
 def test_store_ttl_expires_context():
     now = [0.0]
     store = ConversationStore(ttl_seconds=1800, clock=lambda: now[0])
@@ -76,12 +97,24 @@ def test_store_ttl_expires_context():
     assert store.get(1).pending is None
 
 
-async def test_full_flow_with_llm_follow_ups_and_confirmation():
-    llm = ScriptedLLM(
-        {"action": "book", "service": None, "language": "ar"},  # "عايز أحجز ميعاد"
-        {"action": "book", "service": "passport", "language": "ar"},  # "جواز سفر"
+async def finalize_passport(ctx, llm):
+    await respond(ctx, "عايز أحجز ميعاد", llm, TODAY)
+    await respond(ctx, "جواز سفر", llm, TODAY)
+    await respond(ctx, "أقرب ميعاد", llm, TODAY)
+    return await respond(ctx, "مظبوط", llm, TODAY)
+
+
+def passport_llm(*extra):
+    return ScriptedLLM(
+        {"action": "book", "service": None, "language": "ar"},
+        {"action": "book", "service": "passport", "language": "ar"},
         {"action": "book", "service": "passport", "date_flexible": True, "language": "ar"},
+        *extra,
     )
+
+
+async def test_full_flow_with_llm_follow_ups_and_confirmation():
+    llm = passport_llm()
     ctx = ConversationContext()
 
     r = await respond(ctx, "عايز أحجز ميعاد", llm, TODAY)
@@ -90,35 +123,51 @@ async def test_full_flow_with_llm_follow_ups_and_confirmation():
     r = await respond(ctx, "جواز سفر", llm, TODAY)
     assert ctx.pending == "date" and "أقرب ميعاد" in r[0]
     # context was passed to the LLM
-    assert '"action":"book"' in llm.prompts[1] and "service" in llm.prompts[1]
-    assert "عايز أحجز ميعاد" in llm.prompts[1]
+    assert '"action":"book"' in llm.prompts[1] and "عايز أحجز ميعاد" in llm.prompts[1]
 
     r = await respond(ctx, "أقرب ميعاد", llm, TODAY)
     assert ctx.pending == "confirm" and "مظبوط كده؟" in r[0] and "تجديد جواز السفر" in r[0]
 
     r = await respond(ctx, "مظبوط", llm, TODAY)  # no LLM call
     assert len(llm.prompts) == 3
-    assert "الخطوة الجاية" in r[0] and "قريب" in r[0]
-    assert ctx.pending == "offer_monitor"
-
-    r = await respond(ctx, "اه", llm, TODAY)  # no LLM call
-    assert len(llm.prompts) == 3
-    assert ctx.intent.monitor_if_none and ctx.pending is None
-    assert r[0] == T["ar"]["monitor_saved"]
+    assert r == [T["ar"]["starting"]]
+    assert ctx.effect == "start_booking" and ctx.finalized and ctx.pending is None
 
 
-async def test_followup_question_when_is_it_understood_in_context():
-    llm = ScriptedLLM(
-        {"action": "book", "service": "dental", "date_flexible": True, "language": "ar"},
-        {"action": "ask_availability", "service": "dental", "language": "ar"},
+@pytest.mark.parametrize("ack", ["تمام", "ماشي", "شكراً", "ok", "مظبوط"])
+async def test_acknowledgement_after_finalize_gets_closing_reply(ack):
+    llm = passport_llm()
+    ctx = ConversationContext()
+    await finalize_passport(ctx, llm)
+    r = await respond(ctx, ack, llm, TODAY)
+    assert len(llm.prompts) == 3  # no LLM call
+    assert ctx.effect is None and ctx.pending is None  # nothing restarted
+    assert r[0] in (T["ar"]["closing"], T["en"]["closing"])
+    assert "مظبوط كده؟" not in r[0]
+
+
+async def test_repeat_of_finalized_request_does_not_restart():
+    llm = passport_llm(
+        {"action": "ask_availability", "service": "passport", "date_flexible": True},
+        {"action": "book", "service": "passport", "date_flexible": True, "language": "ar"},
     )
     ctx = ConversationContext()
-    await respond(ctx, "احجزلي أقرب كشف أسنان", llm, TODAY)
+    await finalize_passport(ctx, llm)
     r = await respond(ctx, "تمام امتي؟", llm, TODAY)
-    assert len(llm.prompts) == 2  # a question goes to the LLM, not to yes/no
-    assert ctx.intent.service == "dental" and ctx.intent.action == "book"
-    assert ctx.pending == "offer_monitor"
-    assert T["ar"]["availability_not_yet"] in r[0] and T["ar"]["offer_monitor"] in r[0]
+    assert r == [] and ctx.effect == "status"  # bot layer shows the request status
+    r = await respond(ctx, "احجزلي أقرب ميعاد جواز", llm, TODAY)
+    assert r == [] and ctx.effect == "status" and ctx.finalized
+
+
+async def test_change_after_finalize_reopens_request():
+    llm = passport_llm(
+        {"action": "book", "service": "passport", "earliest": "2026-11-29",
+         "latest": "2026-11-29", "language": "ar"},
+    )  # fmt: skip
+    ctx = ConversationContext()
+    await finalize_passport(ctx, llm)
+    r = await respond(ctx, "لا خليها بكرة", llm, TODAY)
+    assert ctx.pending == "confirm" and not ctx.finalized and "الحد 29/11" in r[0]
 
 
 async def test_rejection_then_correction():
@@ -135,30 +184,40 @@ async def test_rejection_then_correction():
     assert ctx.pending == "confirm" and "الحد 29/11" in r[0] and "الصبح" in r[0]
 
 
-async def test_monitor_requested_upfront_skips_offer():
+async def test_monitor_requested_upfront_is_in_summary():
     llm = ScriptedLLM(
         {"action": "book", "service": "passport", "date_flexible": True,
          "monitor_if_none": True, "language": "ar"},
     )  # fmt: skip
     ctx = ConversationContext()
     r = await respond(ctx, "احجزلي أقرب ميعاد جواز ولو مفيش راقب وبلغني", llm, TODAY)
-    assert "هراقبلك" in r[0]
-    r = await respond(ctx, "تمام", llm, TODAY)
-    assert ctx.pending is None and "سجّلت إنك عايز مراقبة" in r[0]
+    assert T["ar"]["f_monitor"] in r[0]
+    await respond(ctx, "تمام", llm, TODAY)
+    assert ctx.effect == "start_booking" and ctx.intent.monitor_if_none
+
+
+async def test_monitor_offer_yes_saves_request_without_claiming_it_runs():
+    ctx = ConversationContext()
+    await finalize_passport(ctx, passport_llm())
+    ctx.pending = "offer_monitor"  # set by the bot layer when no slots were found
+    r = await respond(ctx, "اه", None, TODAY)
+    assert ctx.effect == "monitor_request" and ctx.intent.monitor_if_none
+    assert "محفوظ" in r[0] and "سجّلتك" not in r[0]
+    assert "تتفعّل" in r[0]
 
 
 async def test_heuristic_multi_turn_when_llm_down():
     llm = DownLLM()
     ctx = ConversationContext()
-    r = await respond(ctx, "عايز احجز ميعاد", llm, TODAY)
+    await respond(ctx, "عايز احجز ميعاد", llm, TODAY)
     assert ctx.pending == "service"
-    r = await respond(ctx, "جواز سفر", llm, TODAY)
+    await respond(ctx, "جواز سفر", llm, TODAY)
     assert ctx.intent.service == "passport" and ctx.pending == "date"
-    r = await respond(ctx, "بكرة الصبح", llm, TODAY)
+    await respond(ctx, "بكرة الصبح", llm, TODAY)
     assert ctx.pending == "confirm"
     assert ctx.intent.earliest == date(2026, 11, 29) and ctx.intent.time_of_day == "morning"
     r = await respond(ctx, "مظبوط", llm, TODAY)
-    assert "الخطوة الجاية" in r[0]
+    assert r == [T["ar"]["starting"]] and ctx.effect == "start_booking"
     assert_egyptian(r)
 
 
@@ -173,11 +232,23 @@ async def test_english_conversation_gets_english_replies():
     r = await respond(ctx, "nearest is fine", llm, TODAY)
     assert "Is that right?" in r[0]
     r = await respond(ctx, "yes", llm, TODAY)
-    assert r[0].startswith("Next step")
+    assert r == [T["en"]["starting"]]
+    r = await respond(ctx, "thanks", llm, TODAY)
+    assert r == [T["en"]["closing"]]
+
+
+async def test_default_language_used_for_language_neutral_input():
+    ctx = ConversationContext()
+    r = await respond(ctx, "👋", DownLLM(), TODAY, default_lang="en")
+    assert r == [T["en"]["unknown"]]
 
 
 def test_all_arabic_templates_are_egyptian():
     assert_egyptian(T["ar"].values())
+
+
+def test_templates_have_same_keys_in_both_languages():
+    assert set(T["ar"]) == set(T["en"])
 
 
 async def test_handler_keeps_message_order_and_shows_progress(monkeypatch):
@@ -187,7 +258,7 @@ async def test_handler_keeps_message_order_and_shows_progress(monkeypatch):
     sent: list[str] = []
 
     class FakeBot:
-        async def send_message(self, chat_id, text):
+        async def send_message(self, chat_id, text, **kw):
             sent.append(text)
 
             class M:
@@ -198,14 +269,20 @@ async def test_handler_keeps_message_order_and_shows_progress(monkeypatch):
         async def edit_message_text(self, text, chat_id, message_id):
             sent.append("EDIT:" + text)
 
+        async def delete_message(self, chat_id, message_id):
+            sent.append("DELETE")
+
         async def send_chat_action(self, *a, **kw):
             sent.append("typing")
 
     class FakeUser:
         id = 7
         language_code = "ar"
+        full_name = "Test User"
 
     class FakeMsg:
+        message_id = 1
+
         def __init__(self, text):
             self.text, self.from_user = text, FakeUser()
 
@@ -217,17 +294,31 @@ async def test_handler_keeps_message_order_and_shows_progress(monkeypatch):
         async def answer(self, text):
             sent.append(text)
 
-    async def fake_respond(ctx, text, llm):
+    class FakeCoordinator:
+        conversations = ConversationStore()
+
+        def has_login(self, uid):
+            return False
+
+        def is_duplicate(self, uid, intent):
+            return False
+
+    async def fake_respond(ctx, text, llm, default_lang="ar"):
         await asyncio.sleep(0.3 if text == "slow" else 0)
         return [f"reply:{text}"]
 
     monkeypatch.setattr(handlers, "respond", fake_respond)
     monkeypatch.setattr(handlers, "get_llm", lambda: None)
     monkeypatch.setattr(handlers, "PROGRESS_AFTER_SECONDS", 0.1)
-    bot = FakeBot()
-    await asyncio.gather(
-        handlers.on_text(FakeMsg("slow"), bot), handlers.on_text(FakeMsg("fast"), bot)
+    bot, coord = FakeBot(), FakeCoordinator()
+    await asyncio.wait_for(
+        asyncio.gather(
+            handlers.on_text(FakeMsg("slow"), bot, coord),
+            handlers.on_text(FakeMsg("fast"), bot, coord),
+        ),
+        timeout=5,
     )
     texts = [s for s in sent if s != "typing"]
     assert "typing" in sent
-    assert texts == [T["ar"]["processing"], "EDIT:reply:slow", "reply:fast"]
+    # the user wrote English, so the progress message follows their language
+    assert texts == [T["en"]["processing"], "EDIT:reply:slow", "reply:fast"]

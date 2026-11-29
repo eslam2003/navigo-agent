@@ -25,9 +25,26 @@ docker compose up -d postgres redis
 docker compose ps               # both should be "healthy"
 ```
 
-## Run
+## Run (local)
 
-Run commands for each component are added as the phases land. See the status section in `CLAUDE.md`.
+Use two terminals:
+
+```powershell
+uv run uvicorn mock_site.main:app --port 8001   # 1) mock booking site (admin token: admin)
+uv run python -m app.bot.main                   # 2) Telegram bot (long polling)
+```
+
+Mock site test account: `demo` / `demo123`. The OTP is printed in the mock site log, and you can
+also read it from the admin API:
+
+```powershell
+curl -H "X-Admin-Token: admin" http://localhost:8001/admin/otp/demo
+curl -H "X-Admin-Token: admin" -H "Content-Type: application/json" `
+     -d '{"service":"visa","in_minutes":120}' http://localhost:8001/admin/slots
+```
+
+Logging in with a password in chat is for **testing only** and is enforced to work only with
+`mock_site`. Real sites will use `InteractiveLoginProvider`, where the user logs in themselves.
 
 ## Quality
 
