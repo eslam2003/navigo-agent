@@ -1,0 +1,224 @@
+# NaviGo Agent: Security
+
+Status legend: **[done]** already in place · **[planned P<n>]** part *n* of the hardening phase ·
+**[residual]** a risk we accept or can't fully close, and why.
+
+Principle: defense in depth. Every control assumes the one before it can fail, so the next
+layer has to limit the damage.
+
+---
+
+## 1. Assets
+
+| # | Asset | Where it lives | Impact if lost |
+|---|-------|----------------|----------------|
+| A1 | **Site sessions** (Playwright `storage_state`, cookies) | `storage_states/*.enc` (Fernet) | Attacker acts on the site as the user: books, cancels, reads personal data |
+| A2 | **User credentials** (username, password, OTP) | Never stored. Held in memory for one login call (test-only chat login) | Full account takeover on the site |
+| A3 | **Bookings / payments** | mock site; Redis requests; ledger (Postgres after Phase 7) | Unwanted or duplicate bookings, money spent without consent |
+| A4 | **API keys**: Telegram bot token, Gemini key, `ENCRYPTION_KEY`, `ADMIN_TOKEN`, DB/Redis passwords | `.env` (local), env vars (prod) | Bot hijack (impersonating us to users), LLM bill/quota abuse, decrypting every session |
+| A5 | **Personal data**: Telegram id/name, full name, booking history, chat history | Redis (requests, prefs), memory (conversations), logs | Privacy breach |
+| A6 | **The host** (laptop / VPS) | — | Everything above, plus a pivot point for other attacks |
+
+## 2. Attackers and entry points
+
+| # | Attacker | Entry point |
+|---|----------|-------------|
+| T1 | **A random Telegram user** (the bot is public and its username is known) | Messages, commands, button callbacks |
+| T2 | **A malicious website / prompt injection** | Page content the LLM reads (browser-use), redirects, scripts, downloads |
+| T3 | **Leaked secrets** | git history, logs, screenshots, chat pastes, backups |
+| T4 | **A compromised dependency** (PyPI / Docker image) | `uv sync`, `docker pull` |
+| T5 | **Someone on the network** (same Wi-Fi / the internet, for a VPS) | Open ports: Postgres, Redis, mock site, API |
+| T6 | **Our own LLM making mistakes** (hallucination, not malice) | Intent parsing, browser-use output |
+
+## 3. Threats and mitigations
+
+### T1: Random Telegram users
+| Threat | Mitigation |
+|---|---|
+| Anyone can use the bot, spend our Gemini quota and fill Redis | **[planned P2]** `ALLOWED_USER_IDS` allowlist; everyone else gets a polite refusal and is audit-logged. An admin-only `/approve <id>`. |
+| Spam / DoS through messages | **[planned P2]** per-user rate limit (token bucket) + max active requests per user. **[done]** per-user lock serializes processing. |
+| Oversized or odd input reaching the LLM or browser | **[planned P2]** validate and length-limit every message (max chars, strip control characters) before the dialogue/LLM. Usernames/OTP are format-checked. |
+| Pressing another user's buttons | **[done]** callbacks carry a request id and are checked against `user_id` (test: `test_other_users_button_is_rejected`). |
+| Double press = double booking | **[done]** idempotency key `(user, service, slot)` + `BookingRunner.resume(expect=…)`. |
+
+### T2: Malicious website / prompt injection
+| Threat | Mitigation |
+|---|---|
+| Page text tells the LLM to "book / pay / go to evil.com" | **[done]** booking and payment happen only after a Telegram button press. The LLM only returns data (strict pydantic schemas: `LoginOut`, `SlotsOut`, `BookOut`); anything else is rejected. The rules prompt says page content is data. |
+| LLM falsely claims "payment required" or "booked" | **[done]** fees are detected deterministically (`_detect_fee`); a payment claim that contradicts the check, or names no price, is rejected and never paid (this happened in the first live run). **[planned P3]** cross-check "booked" claims (a reference must appear on the page). |
+| Model-written code executing on our machine | **[done]** browser-use pinned to 0.13.14 with an **action allowlist** (navigate, click, type, read, done). No `evaluate`, file read/write, upload or search; a test fails if any of them, or browser-use 1.x, returns. |
+| Navigating or exfiltrating to another domain | **[done]** two layers: browser-use `allowed_domains` plus a Playwright route that aborts **every** request to a non-allowlisted host (tested). `ALLOWED_SITE_HOSTS` is checked before any adapter starts. |
+| Runaway loop burning quota | **[done]** per-run hard caps (15 steps / 18 calls, 6 per task), enforced before each request; shared rate limiter. |
+| CAPTCHA/OTP solved by the agent | **[done]** never: the agent stops; we send a screenshot to the user. |
+| CAPTCHA screenshot leaks personal data (name, email, booking details on the page) through Telegram | **[done]** cropped to the CAPTCHA element when one is found (`CAPTCHA_SELECTORS`). **[planned P6]** full-page fallback only when no element is found, and the message tells the user that the picture may show page content. **[residual]** the picture is stored on Telegram's servers. |
+| Browser exploit escaping to the host | **[planned P4]** browsers in their own container (non-root, read-only root filesystem, dropped capabilities, no-new-privileges, CPU/RAM limits, egress only to the allowlist). **[residual]** on the Windows dev laptop, Chromium runs on the host until then. |
+| Cookies leaking between users | **[done]** one fresh browser context (temp profile) per booking run, deleted on close. Sessions are stored per `(user, site)`. |
+
+### T3: Leaked secrets
+| Threat | Mitigation |
+|---|---|
+| Secret committed to git | **[done]** pre-commit `scripts/check_secrets.py` (checks `.env` values). **[planned P1]** gitleaks in the hook, plus a full-history scan (results reported to the owner). |
+| Secret in logs | **[done]** redaction filter (Telegram token, Google keys, bearer); httpx set to WARNING. **[planned P6]** also redact OTPs, passwords, session cookies, `storage_state`, `ADMIN_TOKEN`; a test checks every pattern. The mock site currently logs the demo OTP by design (dev only); production never logs it. |
+| `ENCRYPTION_KEY` leaks, so every session can be decrypted | **[planned P1]** a dedicated key (not reused for anything else), and `MultiFernet` rotation (`ENCRYPTION_KEYS=new,old`, plus a re-encrypt command). |
+| Secrets pasted in chat with the agent | **[done]** policy: never print, echo or ask for secrets (CLAUDE.md). |
+
+### T4: Compromised dependencies
+| Threat | Mitigation |
+|---|---|
+| A malicious or vulnerable package | **[done]** `uv.lock` pins exact versions and hashes. **[planned P7]** `pip-audit` + `bandit` in `scripts/security.sh` (`make security`), fixing high/critical findings. |
+| browser-use 0.13 pulls in about 190 extra packages | **[residual]** accepted by the owner (2026-11-29) to keep the library without code execution. Telemetry, cloud sync and the version check are off; its own network calls are blocked at the browser level. |
+| A mutable Docker tag | **[planned P5/Phase 8]** pin images by digest. |
+
+### T5: Network attackers
+| Threat | Mitigation |
+|---|---|
+| Postgres/Redis exposed on `0.0.0.0` with a weak or no password (**this is the case today**) | **[planned P5]** bind to `127.0.0.1` only; strong random passwords; Redis `requirepass`; a least-privilege DB user (app role ≠ owner). |
+| mock_site admin API abused | **[done]** exists only with `APP_ENV=local` plus `X-Admin-Token`; returns 404 otherwise. |
+| FastAPI (not built yet) | **[planned P5]** security headers, strict CORS, request-size limits, no debug or docs in production, bound to 127.0.0.1 behind HTTPS. |
+
+### T6: LLM mistakes
+| Threat | Mitigation |
+|---|---|
+| A wrong intent leads to a wrong booking | **[done]** the user confirms a summary, then a specific slot, by button. The LLM never decides. |
+| Gemini down | **[done]** fallback models, circuit breaker, `heuristic_parse`. |
+
+## 4. Data protection
+- **Minimum data**: we store the Telegram id, display name, language, requests and booking
+  references. No passwords, ever. Full name only for the booking form.
+- **At rest**: sessions are Fernet-encrypted **[done]**. **[planned P6]** encrypt personal
+  fields stored in Postgres (Phase 7); `/deletemydata` wipes requests, prefs, conversations,
+  sessions and the ledger for that user.
+- **Audit log** **[planned P6, Phase 7 table]**: logins, bookings, payments, admin actions and
+  denied access, with who, what and when, and no secrets.
+- **Redis** holds conversations, requests (intent, full name, booking reference) and prefs in
+  **plaintext**, and Redis snapshots them to disk. **[planned P6]**:
+  - encrypt sensitive values (Fernet, same key ring): the whole request JSON and the conversation
+    history; prefs hold no personal data beyond the id;
+  - TTLs, configurable: conversations `CONVERSATION_TTL_SECONDS=1800` (30 min), finished requests
+    (`booked`/`cancelled`/`failed`/`superseded`/`no_slots`) `FINISHED_REQUEST_TTL_DAYS=30`; active
+    requests have no TTL;
+  - Redis bound to localhost with a password (P5), and no Redis volume in dev.
+- **Key and data on the same disk** **[residual]**: `ENCRYPTION_KEY` (`.env`) and
+  `storage_states/*.enc` sit on the same disk, so a stolen disk or backup holds both. Fernet
+  protects against leaked files (a repo, a log, a copied folder), not against full-disk theft.
+  **Recommendation:** full-disk encryption (BitLocker on the Windows dev laptop, LUKS on the
+  VPS), and on the VPS the key comes from the environment or a secret manager, never from a file
+  inside a backup.
+
+## 5. What we cannot fully secure (now)
+1. **The dev laptop is the trust boundary.** Until P4/Phase 8, the browser runs on the host, and
+   `.env` is readable by the Windows user. Mitigation: mock_site only, `ALLOWED_SITE_HOSTS`.
+2. **The Telegram chat itself**: the test-only chat login sends a password through Telegram's
+   servers. We delete the message, but Telegram had it. It is restricted to `mock`; real sites
+   will use `InteractiveLoginProvider` (the user logs in themselves).
+3. **Gemini sees page content** (not secrets) of the sites we browse, plus the user's chat text
+   for intent parsing. We use the **free tier**. The Gemini API Additional Terms (checked
+   2026-11-29) say that for *Unpaid Services* Google uses submitted content and responses to
+   provide, improve and develop its products and ML technologies, that **human reviewers may
+   read, annotate and process** inputs and outputs, and that you should not submit sensitive,
+   confidential or personal information. For *Paid Services* (an active Cloud Billing account),
+   prompts and responses are not used to improve products; they are logged for a limited time for
+   abuse and legal purposes. The EEA/Switzerland/UK exception (paid-service data terms for all
+   use) does not apply to us (Egypt).
+   Sources: https://ai.google.dev/gemini-api/terms · https://ai.google.dev/gemini-api/docs/logs-policy
+   **Rule:** before any real site sends page content (or real users' chat text) to the LLM,
+   either move to a paid tier, or do a documented privacy review and get the owner's approval.
+   mock_site content is synthetic, so the free tier is acceptable for it.
+4. **Prompt injection can still make the agent misread a page** (wrong slot list). Damage is
+   limited because every booking and payment needs a button press and deterministic checks.
+5. **The key and the data share a disk** (see section 4). Full-disk encryption is recommended
+   (BitLocker / LUKS).
+6. **CAPTCHA screenshots go through Telegram** and may show personal data; they are cropped to the
+   CAPTCHA when possible (see T2).
+7. **Automating a real site may violate its terms of service** and get the user's account
+   suspended or banned (this is the user's account, not ours). **Rule:** every real site needs,
+   before integration, a review of its terms (automation, scraping, booking rules), the owner's
+   approval (CLAUDE.md rule 5), and the user's **informed consent**: a clear message in the bot
+   saying that the agent acts on the site in their name and what the risk is, accepted with a
+   button and stored in the audit log.
+
+## 6. Production checklist (VPS: document only)
+- [ ] SSH: keys only (`PasswordAuthentication no`, `PermitRootLogin no`), a non-root deploy user
+- [ ] Firewall (ufw/nftables): allow 22 (ideally from a fixed IP) and 443 only; deny inbound otherwise
+- [ ] fail2ban on sshd (and nginx auth if added)
+- [ ] Automatic security updates (`unattended-upgrades`), reboot window
+- [ ] HTTPS everywhere (Caddy / nginx + Let's Encrypt), HSTS
+- [ ] Telegram **webhook** with `secret_token` (checked on the `X-Telegram-Bot-Api-Secret-Token` header) instead of polling; the webhook URL is not guessable
+- [ ] Secrets from env / a secret manager, never baked into images; separate keys per environment
+- [ ] Postgres/Redis on an internal Docker network only (no published ports)
+- [ ] Full-disk encryption (LUKS) on the VPS volume that holds sessions, Postgres and backups
+- [ ] Encrypted, tested backups (Postgres dump + encrypted sessions volume), kept off-site, with a restore drill
+- [ ] Monitoring and alerts: uptime, error rate, LLM spend/quota, denied-access spikes, disk
+- [ ] Log retention limit; logs shipped without secrets
+- [ ] `APP_ENV=production` (admin API off, 300 s monitoring floor)
+
+## 7. Incident response
+
+Roles: **Owner** = the project owner (holds every account: BotFather, Google AI Studio, the
+server). **Agent** = Claude Code working in this repo; it never sees, prints or asks for secret
+values. Every incident is recorded in section 8 (date, what, actions, verified when).
+
+General first steps for every incident:
+1. **Contain**: stop the affected process (bot / worker) if the leak can be abused right away.
+2. **Rotate** the secret (the steps below). The new value goes into `.env` (or the server env) by
+   the Owner, never through chat.
+3. **Restart** everything that reads it: bot, worker, beat (and the containers for DB/Redis).
+4. **Verify** with `scripts/check_revoked.py` (it asks for the OLD value with a hidden prompt, never
+   stores or prints it, and checks that the provider rejects it) and that the app works with the
+   new value.
+5. **Look for abuse** in the logs and the provider dashboard for the period of exposure.
+6. **Record** it in section 8.
+
+### 7.1 Leaked Telegram bot token
+| Step | Who | Action |
+|---|---|---|
+| 1 | Owner | BotFather → `/revoke` → choose `@NaviGoAgentXBot`. The old token stops working at once, and BotFather shows the new one. |
+| 2 | Owner | Put the new token in `TELEGRAM_BOT_TOKEN` in `.env`. |
+| 3 | Agent/Owner | Restart the bot (only one instance may poll). |
+| 4 | Owner | Verify: `uv run python scripts/check_revoked.py telegram` → paste the OLD token at the hidden prompt → expect `REVOKED (401)`. The script also checks that the current token works (`getMe` OK). |
+| 5 | Owner | Check BotFather for changed settings (description, commands, webhook). If a webhook was set by an attacker: `deleteWebhook`. |
+
+### 7.2 Leaked Gemini API key
+| Step | Who | Action |
+|---|---|---|
+| 1 | Owner | Google AI Studio → API keys → **delete** the leaked key (Google Cloud console → Credentials for the project), create a new one, restricted to the Generative Language API. |
+| 2 | Owner | Put the new key in `GEMINI_API_KEY` in `.env`; restart the bot and the worker. |
+| 3 | Owner | Verify: `scripts/check_revoked.py gemini` → OLD key → expect `REVOKED (400/403)`; the current key returns a model list. |
+| 4 | Owner | Check usage/quota graphs and billing for unexpected traffic during the exposure. |
+
+### 7.3 Leaked `ENCRYPTION_KEY`
+Impact: anyone holding a copy of `storage_states/` can decrypt every site session.
+| Step | Who | Action |
+|---|---|---|
+| 1 | Owner | Stop the bot and the worker. |
+| 2 | Owner | Generate a new key in their own terminal (`uv run python scripts/gen_secret.py ENCRYPTION_KEYS --fernet --prepend`, P1: it writes `ENCRYPTION_KEYS=<new>,<old>` into `.env` and prints nothing). |
+| 3 | Owner | Re-encrypt: `uv run python -m app.core.crypto rotate` (P1) re-encrypts every file with the new key. |
+| 4 | Owner | **Invalidate all sessions**: the leaked key may already have decrypted copies, so re-encryption is not enough. Delete `storage_states/*` (`/deletemydata`-style wipe for all users), and on each site log the sessions out (for mock_site: `POST /admin/expire-sessions`). Users log in again. |
+| 5 | Owner | Remove the old key: `ENCRYPTION_KEYS=<new>`. Restart. |
+| 6 | Owner | Verify: decrypting any file with only the old key fails (`app.core.crypto verify-old-key-rejected`, P1), and a new booking run asks for a login. |
+
+### 7.4 Leaked Postgres / Redis password
+| Step | Who | Action |
+|---|---|---|
+| 1 | Owner | Check exposure: both must be bound to `127.0.0.1` / an internal network only (P5). If they were reachable from outside, treat the data as read: rotate `ENCRYPTION_KEY` too if sessions or keys were in it. |
+| 2 | Owner | Generate new passwords (`scripts/gen_secret.py`, it writes straight into `.env` and prints nothing). |
+| 3 | Owner | Postgres: `ALTER ROLE navigo_app PASSWORD '…'` (and the owner role), run inside the container; update `DATABASE_URL`. Redis: update `REDIS_PASSWORD` and recreate the container (`requirepass`). |
+| 4 | Owner | Restart the bot, worker and beat. Verify: the old password is rejected (`psql` / `redis-cli -a` with the old value fails), the app works. |
+
+### 7.5 Suspicious user
+Signs: denied-access spikes, rate-limit hits, prompt-injection-like messages, many failed logins.
+| Step | Who | Action |
+|---|---|---|
+| 1 | Owner (admin) | `/revoke <telegram_id>` (P2): removes them from the allowlist; their active requests are cancelled. |
+| 2 | Owner | Review the audit log for that id (P6): which requests, logins and bookings. |
+| 3 | Owner | If a site account was involved: expire its session (delete `storage_states/<user>_*`), and tell the account holder. |
+| 4 | Owner | Verify: their next message gets the refusal and a `denied` audit entry. |
+
+## 8. Incident log
+
+| Date | Incident | Actions | Status / verified |
+|---|---|---|---|
+| 2026-11-28 | The Telegram bot token and the Gemini API key were pasted into a chat (an AI assistant conversation). | Owner rotates both (7.1, 7.2). | **Open:** rotation by the Owner. The Owner says the new values are in `.env`. Waiting for the Owner's confirmation, plus `scripts/check_revoked.py telegram` and `gemini` showing the old values are rejected. Also check git history (P1 gitleaks scan). |
+
+## 9. Reporting
+Security issues: contact the owner directly. Never in a public issue.
