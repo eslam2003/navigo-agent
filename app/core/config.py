@@ -38,10 +38,20 @@ class Settings(BaseSettings):
     encryption_key: SecretStr
     storage_states_dir: str = "storage_states"
 
+    # Environment: "local" unlocks the mock-site admin API and short monitoring intervals.
+    app_env: Literal["local", "production"] = "production"
+
     # Monitoring
     monitor_min_interval_seconds: int = 300
     monitor_jitter_ratio: float = 0.2
     monitor_max_backoff_seconds: int = 3600
+    monitor_max_checks_per_scan: int = 20
+
+    @property
+    def monitor_interval_seconds(self) -> int:
+        """Effective per-request interval. Outside local mode it can never go below 300s."""
+        floor = 10 if self.app_env == "local" else 300
+        return max(self.monitor_min_interval_seconds, floor)
 
     # Mock site (the only site allowed until the owner approves others)
     mock_site_url: str = "http://localhost:8001"

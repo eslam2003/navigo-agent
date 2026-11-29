@@ -28,7 +28,15 @@ from app.agent.credentials import (
 from app.agent.intent import BookingIntent
 from app.agent.requests import BookingRequest, RequestStore
 from app.agent.runner import BookingRunner, Outcome
-from app.bot.texts import date_text, fmt_slot, service_text, summary, t, time_text
+from app.bot.texts import (
+    date_text,
+    fmt_slot,
+    payment_question,
+    service_text,
+    summary,
+    t,
+    time_text,
+)
 
 log = logging.getLogger(__name__)
 
@@ -233,7 +241,7 @@ class BookingCoordinator:
                 self.requests.update(req.id, status="awaiting_payment")
                 await self.notifier.send(
                     chat_id,
-                    t(lang, "payment_q", amount=w.get("amount") or "?"),
+                    payment_question(w.get("amount"), w.get("currency"), lang),
                     [[
                         (t(lang, "btn_pay"), callback_data(req.task_id, "pay")),
                         (t(lang, "btn_nopay"), callback_data(req.task_id, "nopay")),

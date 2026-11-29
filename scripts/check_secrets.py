@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-SECRET_KEYS = {"TELEGRAM_BOT_TOKEN", "GEMINI_API_KEY", "ENCRYPTION_KEY"}
+SECRET_KEYS = {"TELEGRAM_BOT_TOKEN", "GEMINI_API_KEY", "ENCRYPTION_KEY", "ADMIN_TOKEN"}
 
 
 def load_secrets(env_file: Path) -> list[str]:

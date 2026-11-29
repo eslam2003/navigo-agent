@@ -6,6 +6,7 @@ Rules enforced here:
 - Paid bookings require payment_confirmed=True, which only comes from a Telegram button press.
 """
 
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -59,9 +60,38 @@ class SlotUnavailable(AdapterError):
 
 
 class PaymentConfirmationRequired(AdapterError):
-    def __init__(self, amount: str = ""):
-        super().__init__(f"payment confirmation required {amount}".strip())
+    """Structured fee info only; raw site text must never reach the user."""
+
+    def __init__(self, amount: str | None = None, currency: str | None = None):
+        super().__init__(f"payment confirmation required: {amount} {currency}")
         self.amount = amount
+        self.currency = currency
+
+
+_CURRENCY_ALIASES = {
+    "EGP": "EGP", "LE": "EGP", "L.E": "EGP", "جنيه": "EGP", "ج.م": "EGP",
+    "SAR": "SAR", "ريال": "SAR", "ر.س": "SAR",
+    "USD": "USD", "$": "USD", "دولار": "USD",
+    "EUR": "EUR", "€": "EUR", "يورو": "EUR",
+}  # fmt: skip
+_CUR = "|".join(re.escape(c) for c in sorted(_CURRENCY_ALIASES, key=len, reverse=True))
+_NUM = r"\d[\d,]*(?:\.\d+)?"
+_MONEY_AFTER = re.compile(rf"({_NUM})\s*({_CUR})", re.I)
+_MONEY_BEFORE = re.compile(rf"({_CUR})\s*({_NUM})", re.I)
+
+
+def parse_money(text: str) -> tuple[str | None, str | None]:
+    """'I confirm paying 150 EGP' -> ('150', 'EGP'). Unknown format -> (None, None)."""
+    m = _MONEY_AFTER.search(text)
+    if m:
+        num, cur = m.group(1), m.group(2)
+    else:
+        m = _MONEY_BEFORE.search(text)
+        if not m:
+            return None, None
+        cur, num = m.group(1), m.group(2)
+    code = _CURRENCY_ALIASES.get(cur.upper()) or _CURRENCY_ALIASES.get(cur)
+    return num.replace(",", ""), code
 
 
 @dataclass

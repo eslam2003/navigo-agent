@@ -30,17 +30,46 @@ docker compose ps               # both should be "healthy"
 Use two terminals:
 
 ```powershell
-uv run uvicorn mock_site.main:app --port 8001   # 1) mock booking site (admin token: admin)
+uv run uvicorn mock_site.main:app --port 8001   # 1) mock booking site
 uv run python -m app.bot.main                   # 2) Telegram bot (long polling)
 ```
 
-Mock site test account: `demo` / `demo123`. The OTP is printed in the mock site log, and you can
-also read it from the admin API:
+Mock site test account: `demo` / `demo123`. The OTP is printed in the mock site log.
+
+### Mock site admin API (testing only)
+
+The admin endpoints exist only when `APP_ENV=local` (otherwise they return 404). They require
+the `X-Admin-Token` header, whose value is `ADMIN_TOKEN` in `.env`. Load the token into your
+shell first, then run any of the commands below.
+
+**cmd.exe**
+
+```bat
+for /f "tokens=1,* delims==" %a in ('findstr /b "ADMIN_TOKEN=" .env') do set ADMIN_TOKEN=%b
+
+curl -H "X-Admin-Token: %ADMIN_TOKEN%" http://localhost:8001/admin/otp/demo
+curl -H "X-Admin-Token: %ADMIN_TOKEN%" http://localhost:8001/admin/slots
+curl -X POST -H "X-Admin-Token: %ADMIN_TOKEN%" "http://localhost:8001/admin/slots?service=visa&in_minutes=60"
+curl -X DELETE -H "X-Admin-Token: %ADMIN_TOKEN%" http://localhost:8001/admin/services/visa/slots
+curl -X POST -H "X-Admin-Token: %ADMIN_TOKEN%" "http://localhost:8001/admin/captcha?enabled=true"
+curl -X POST -H "X-Admin-Token: %ADMIN_TOKEN%" http://localhost:8001/admin/expire-sessions
+curl -H "X-Admin-Token: %ADMIN_TOKEN%" http://localhost:8001/admin/bookings
+```
+
+(Inside a `.bat` file, write `%%a` / `%%b` instead of `%a` / `%b`.)
+
+**PowerShell**: use `curl.exe`, not `curl`, which is an alias for `Invoke-WebRequest`.
 
 ```powershell
-curl -H "X-Admin-Token: admin" http://localhost:8001/admin/otp/demo
-curl -H "X-Admin-Token: admin" -H "Content-Type: application/json" `
-     -d '{"service":"visa","in_minutes":120}' http://localhost:8001/admin/slots
+$env:ADMIN_TOKEN = (Select-String -Path .env -Pattern '^ADMIN_TOKEN=(.+)$').Matches[0].Groups[1].Value
+
+curl.exe -H "X-Admin-Token: $env:ADMIN_TOKEN" http://localhost:8001/admin/otp/demo
+curl.exe -H "X-Admin-Token: $env:ADMIN_TOKEN" http://localhost:8001/admin/slots
+curl.exe -X POST -H "X-Admin-Token: $env:ADMIN_TOKEN" "http://localhost:8001/admin/slots?service=visa&in_minutes=60"
+curl.exe -X DELETE -H "X-Admin-Token: $env:ADMIN_TOKEN" http://localhost:8001/admin/services/visa/slots
+curl.exe -X POST -H "X-Admin-Token: $env:ADMIN_TOKEN" "http://localhost:8001/admin/captcha?enabled=true"
+curl.exe -X POST -H "X-Admin-Token: $env:ADMIN_TOKEN" http://localhost:8001/admin/expire-sessions
+curl.exe -H "X-Admin-Token: $env:ADMIN_TOKEN" http://localhost:8001/admin/bookings
 ```
 
 Logging in with a password in chat is for **testing only** and is enforced to work only with

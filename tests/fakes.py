@@ -77,7 +77,7 @@ class FakeAdapter(SiteAdapter):
         if slot.id in self.site.booked or slot.id not in self.site.slots:
             raise SlotUnavailable(slot.id)
         if slot.service in self.site.fee_services and not payment_confirmed:
-            raise PaymentConfirmationRequired("150 EGP")
+            raise PaymentConfirmationRequired("150", "EGP")
         self.site.book_calls += 1
         ref = f"MB-{len(self.site.booked) + 1:04d}"
         self.site.booked[slot.id] = ref

@@ -11,6 +11,8 @@ import uvicorn
 
 from mock_site.main import app
 
+ADMIN = {"X-Admin-Token": "test-admin-token"}  # matches tests/conftest.py
+
 
 def free_port() -> int:
     with socket.socket() as s:

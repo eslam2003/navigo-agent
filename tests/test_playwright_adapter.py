@@ -12,10 +12,9 @@ from app.adapters.base import (
 from app.adapters.mock_playwright import MockSitePlaywrightAdapter
 from app.adapters.session_store import SessionStore
 from mock_site.state import STATE
-from tests.mock_server import running_mock_site
+from tests.mock_server import ADMIN, running_mock_site
 
 pytestmark = pytest.mark.browser
-ADMIN = {"X-Admin-Token": "admin"}
 
 
 @pytest.fixture(scope="module")
@@ -88,8 +87,9 @@ async def test_paid_service_requires_confirmation(site):
     async with MockSitePlaywrightAdapter(site) as a:
         await login(a, site)
         [slot] = await a.list_slots("visa")
-        with pytest.raises(PaymentConfirmationRequired):
+        with pytest.raises(PaymentConfirmationRequired) as ei:
             await a.book(slot, "Demo")
+        assert (ei.value.amount, ei.value.currency) == ("150", "EGP")
         r = await a.book(slot, "Demo", payment_confirmed=True)
         assert r.paid
 

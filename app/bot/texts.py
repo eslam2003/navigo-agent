@@ -83,7 +83,10 @@ T = {
         "btn_reject": "❌ رفض",
         "btn_keep": "🔄 دوّر على غيره",
         "payment_q": (
-            "⚠️ الخدمة دي ليها رسوم: {amount}\nمش هدفع أي حاجة غير بموافقتك. توافق على الدفع؟"
+            "⚠️ الخدمة دي ليها رسوم {fee}. توافق على الدفع؟\nمش هدفع أي حاجة غير بموافقتك."
+        ),
+        "payment_q_unknown": (
+            "⚠️ الخدمة دي ليها رسوم. توافق على الدفع؟\nمش هدفع أي حاجة غير بموافقتك."
         ),
         "btn_pay": "💳 أوافق على الدفع",
         "btn_nopay": "إلغاء",
@@ -182,8 +185,12 @@ T = {
         "btn_reject": "❌ Reject",
         "btn_keep": "🔄 Keep searching",
         "payment_q": (
-            "⚠️ This service has a fee: {amount}\nI won't pay anything without your approval. "
-            "Approve the payment?"
+            "⚠️ This service has a fee of {fee}. Approve the payment?\n"
+            "I won't pay anything without your approval."
+        ),
+        "payment_q_unknown": (
+            "⚠️ This service has a fee. Approve the payment?\n"
+            "I won't pay anything without your approval."
         ),
         "btn_pay": "💳 Approve payment",
         "btn_nopay": "Cancel",
@@ -219,6 +226,26 @@ def fmt_date(d: date, lang: str) -> str:
     if lang == "ar":
         return f"{_WEEKDAYS_AR[d.weekday()]} {d.day}/{d.month}"
     return d.strftime("%a %d %b")
+
+
+_CURRENCY_NAMES = {
+    "ar": {"EGP": "جنيه", "SAR": "ريال", "USD": "دولار", "EUR": "يورو"},
+    "en": {"EGP": "EGP", "SAR": "SAR", "USD": "USD", "EUR": "EUR"},
+}
+
+
+def fmt_money(amount: str, currency: str | None, lang: str) -> str:
+    names = _CURRENCY_NAMES.get(lang, _CURRENCY_NAMES["en"])
+    cur = names.get(currency or "", currency or "")
+    num = amount[:-3] if amount.endswith(".00") else amount
+    return f"{num} {cur}".strip()
+
+
+def payment_question(amount: str | None, currency: str | None, lang: str) -> str:
+    """Rendered only from parsed amount/currency — never from raw site text."""
+    if not amount or not amount.replace(".", "", 1).isdigit():
+        return t(lang, "payment_q_unknown")
+    return t(lang, "payment_q", fee=fmt_money(amount, currency, lang))
 
 
 def fmt_slot(start: datetime, lang: str) -> str:

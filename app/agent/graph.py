@@ -149,7 +149,12 @@ def build_graph(deps: GraphDeps) -> StateGraph:
                 # re-runs from the top on resume and claims again.
                 deps.ledger.release(key)
                 answer = interrupt(
-                    {"type": "confirm_payment", "amount": e.amount, "slot": s["offered"]}
+                    {
+                        "type": "confirm_payment",
+                        "amount": e.amount,
+                        "currency": e.currency,
+                        "slot": s["offered"],
+                    }
                 )
                 if answer != "confirm":
                     return {"status": "cancelled", "error": "payment_declined"}

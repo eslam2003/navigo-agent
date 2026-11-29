@@ -185,7 +185,7 @@ async def test_paid_service_payment_buttons(make):
     sessions.save(1, "mock", {"ok": True})
     req = await coord.start_request(1, 1, intent(service="visa"), "D", "ar")
     await coord.on_button(1, 1, callback_data(req.task_id, "confirm"), "ar")
-    assert notifier.last()["text"].startswith("⚠️ الخدمة دي ليها رسوم")
+    assert notifier.last()["text"].startswith("⚠️ الخدمة دي ليها رسوم 150 جنيه. توافق على الدفع؟")
     assert site.book_calls == 0
     await coord.on_button(1, 1, callback_data(req.task_id, "pay"), "ar")
     assert notifier.last()["text"].startswith("تم الحجز ✅") and site.book_calls == 1

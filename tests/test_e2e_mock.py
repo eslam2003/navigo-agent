@@ -13,11 +13,10 @@ from app.agent.requests import BookingLedger, RequestStore
 from app.agent.runner import BookingRunner
 from app.bot.booking import BookingCoordinator, callback_data
 from mock_site.state import STATE
-from tests.mock_server import running_mock_site
+from tests.mock_server import ADMIN, running_mock_site
 from tests.test_booking_flow import FakeNotifier
 
 pytestmark = pytest.mark.browser
-ADMIN = {"X-Admin-Token": "admin"}
 
 
 async def test_chat_to_real_booking_on_mock_site(tmp_path):

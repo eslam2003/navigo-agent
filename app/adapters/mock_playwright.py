@@ -17,6 +17,7 @@ from app.adapters.base import (
     SlotInfo,
     SlotUnavailable,
     ensure_allowed,
+    parse_money,
 )
 from app.core.config import get_settings
 
@@ -139,7 +140,7 @@ class MockSitePlaywrightAdapter(SiteAdapter):
         if await pay.count():
             if not payment_confirmed:
                 label = await page.locator("label", has=pay).inner_text()
-                raise PaymentConfirmationRequired(label.strip())
+                raise PaymentConfirmationRequired(*parse_money(label))
             await pay.check()
             paid = True
         await page.get_by_test_id("full-name").fill(full_name)

@@ -1,13 +1,13 @@
 """Mock booking site: login -> fake OTP -> services -> slots -> booking form -> confirmation.
 
-Admin API (header `X-Admin-Token`) adds or removes slots and toggles CAPTCHA, so monitoring and
-pause flows can be tested. This is the ONLY site the agent may target during development.
+Admin API (header `X-Admin-Token: $ADMIN_TOKEN`) adds or removes slots and toggles CAPTCHA, so
+monitoring and pause flows can be tested. It exists only when APP_ENV=local (404 otherwise).
+This is the ONLY site the agent may target during development.
 
 Run: uv run uvicorn mock_site.main:app --port 8001
 """
 
 import logging
-import os
 import secrets
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -18,10 +18,10 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
+from mock_site.settings import get_mock_settings
 from mock_site.state import STATE, Booking
 
 log = logging.getLogger("mock_site")
-ADMIN_TOKEN = os.environ.get("MOCK_ADMIN_TOKEN", "admin")
 SESSION_COOKIE = "mb_session"
 PRE_COOKIE = "mb_pre"
 
@@ -187,7 +187,11 @@ def healthz():
 
 
 def require_admin(x_admin_token: Annotated[str | None, Header()] = None) -> None:
-    if x_admin_token != ADMIN_TOKEN:
+    settings = get_mock_settings()
+    if not settings.admin_enabled:
+        raise HTTPException(404, "Not Found")  # admin API doesn't exist outside APP_ENV=local
+    expected = settings.admin_token.get_secret_value()  # type: ignore[union-attr]
+    if not x_admin_token or not secrets.compare_digest(x_admin_token, expected):
         raise HTTPException(401, "Bad admin token")
 
 
@@ -210,7 +214,16 @@ def admin_list_slots():
 
 
 @app.post("/admin/slots", dependencies=[admin], status_code=201)
-def admin_add_slot(body: SlotIn):
+def admin_add_slot(
+    body: SlotIn | None = None,
+    service: str | None = None,
+    in_minutes: int | None = None,
+):
+    """JSON body, or query params (?service=visa&in_minutes=60) for shell-friendly curl."""
+    if body is None:
+        if not service:
+            raise HTTPException(422, "service is required")
+        body = SlotIn(service=service, in_minutes=in_minutes)
     if body.service not in STATE.services:
         raise HTTPException(404, "Unknown service")
     start = body.start or datetime.now().replace(second=0, microsecond=0) + timedelta(

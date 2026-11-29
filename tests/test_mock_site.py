@@ -5,8 +5,7 @@ from fastapi.testclient import TestClient
 
 from mock_site.main import app
 from mock_site.state import STATE
-
-ADMIN = {"X-Admin-Token": "admin"}
+from tests.mock_server import ADMIN
 
 
 @pytest.fixture
@@ -90,3 +89,28 @@ def test_expire_sessions(client):
     client.post("/admin/expire-sessions", headers=ADMIN)
     r = client.get("/services", follow_redirects=False)
     assert r.status_code == 303
+
+
+def test_admin_wrong_token_rejected(client):
+    assert client.get("/admin/slots", headers={"X-Admin-Token": "admin"}).status_code == 401
+
+
+@pytest.mark.parametrize(("env", "token"), [("production", "x"), ("local", ""), ("staging", "x")])
+def test_admin_disabled_outside_local(client, monkeypatch, env, token):
+    from mock_site.settings import get_mock_settings
+
+    monkeypatch.setenv("APP_ENV", env)
+    monkeypatch.setenv("ADMIN_TOKEN", token)
+    get_mock_settings.cache_clear()
+    try:
+        r = client.get("/admin/slots", headers={"X-Admin-Token": token})
+        assert r.status_code == 404
+    finally:
+        monkeypatch.undo()
+        get_mock_settings.cache_clear()
+
+
+def test_admin_add_slot_via_query_params(client):
+    r = client.post("/admin/slots?service=visa&in_minutes=5", headers=ADMIN)
+    assert r.status_code == 201 and r.json()["service"] == "visa"
+    assert client.post("/admin/slots", headers=ADMIN).status_code == 422
