@@ -248,9 +248,13 @@ async def main() -> None:
         os.environ["LAUNCHER_TOKEN"],
         max_browsers=int(os.environ.get("MAX_BROWSERS", "4")),
         max_age=float(os.environ.get("BROWSER_MAX_AGE_SECONDS", "900")),
-        tmp_root=os.environ.get("BROWSER_TMP", "/tmp"),
+        # Per-container tmpfs (read-only rootfs).
+        tmp_root=os.environ.get("BROWSER_TMP", "/tmp"),  # nosec B108
     )
-    server = await serve(launcher, "0.0.0.0", int(os.environ.get("LAUNCHER_PORT", "9300")))
+    # All interfaces of the container, which sits only on the internal network browsernet
+    # (no published ports).
+    port = int(os.environ.get("LAUNCHER_PORT", "9300"))
+    server = await serve(launcher, "0.0.0.0", port)  # nosec B104
     reaper = asyncio.create_task(launcher.reap_forever())
     log.info("launcher ready")
     try:

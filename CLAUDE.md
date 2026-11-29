@@ -215,11 +215,30 @@
   launcher with a CDP proxy, `app/browser_launcher`, `app/adapters/remote_browser.py`, compose
   profile `isolated`, internal network with no internet) is done. Part 6 (encrypted Redis
   values + TTLs, audit log `app/core/audit.py`, wider log redaction incl. Celery,
-  `/deletemydata`) is done. Next: 7.
+  `/deletemydata`) is done. Part 7 (dependency and code scanning: `make security` /
+  `sh scripts/security.sh` = pip-audit + bandit MEDIUM+ + gitleaks history) is done.
+  - browser-use 0.13.14 pins vulnerable anyio/mcp/pillow/pypdf; `[tool.uv]
+    override-dependencies` in `pyproject.toml` lifts them. Re-check if browser-use changes.
+  - bandit false positives: `# nosec <id>` on the flagged line, the reason on the line above
+    (bandit reads every word after `nosec` as a test id).
 - [ ] Phase 7: DB persistence, idempotency, audit log
 - [ ] Phase 8: full Dockerization
 
+## Machine / paths (since 2026-11-29)
+- The project lives at `D:\navigo-agent` (moved from `C:\Users\ISLAM\navigo-agent`; `.venv` was
+  recreated with `uv sync`). Docker Desktop's disk is on `D:\DockerData`.
+- `UV_CACHE_DIR=D:\dev-cache\uv` and `PLAYWRIGHT_BROWSERS_PATH=D:\dev-cache\ms-playwright` are
+  **machine-wide** env vars (set by the owner with `setx /M`; per-user setx is blocked by
+  registry permissions). Chromium is installed there. `TEMP`/`TMP` = `D:\temp`.
+- The agent must NOT change the registry or env vars; it gives the owner the exact command.
+- C: is tight (about 9 GB free). Keep caches, images and temp files on D:. The uv-managed
+  Python itself is still under `%APPDATA%\uv\python` on C:.
+- After a reboot Docker Desktop is not running: start
+  `%LOCALAPPDATA%\Programs\DockerDesktop\Docker Desktop.exe` and wait for `docker info`.
+
 ## Known issues
+- bandit's text report crashes on the Windows console (cp1252) because of Arabic texts: set
+  `PYTHONIOENCODING=utf-8` (`scripts/security.sh` does).
 - As of 2026-11-28, `gemini-3.8-flash` (and 3.5 to 3.7) often return 503 or time out, while
   `gemini-3.5-flash-lite` answers. The provider retries each model 2 times, then moves to
   `GEMINI_FALLBACK_MODELS`. A circuit breaker skips a failed model for 10 minutes. If every model is

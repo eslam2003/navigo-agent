@@ -31,7 +31,8 @@ def main() -> int:
         return 1
     name, sha = ASSETS[key]
     url = f"https://github.com/gitleaks/gitleaks/releases/download/v{VERSION}/{name}"
-    data = urllib.request.urlopen(url, timeout=120).read()
+    # Constant https URL; the download is verified by SHA-256.
+    data = urllib.request.urlopen(url, timeout=120).read()  # nosec B310
     if hashlib.sha256(data).hexdigest() != sha:
         print("CHECKSUM MISMATCH: refusing to install gitleaks")
         return 1

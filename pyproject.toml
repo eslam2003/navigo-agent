@@ -31,6 +31,19 @@ dev = [
     "ruff>=0.6",
     "aiosqlite>=0.20",
     "fakeredis[lua]>=2.41.0",
+    "pip-audit>=2.10.1",
+    "bandit>=1.9.4",
+]
+
+[tool.uv]
+# browser-use 0.13.14 pins exact versions with known CVEs (pip-audit). These overrides lift them to
+# fixed releases; tests/test_browser_use.py runs the real browser-use against mock_site to prove
+# it still works. Review when browser-use is upgraded (security part 7, SECURITY.md T4).
+override-dependencies = [
+    "anyio>=4.14.2",
+    "mcp>=2.2.0",
+    "pillow>=13.0.0",
+    "pypdf>=6.21.4,<7",
 ]
 
 [build-system]

@@ -27,7 +27,7 @@ log = logging.getLogger(__name__)
 
 REFUSAL_EVERY = 600.0  # seconds between refusals to the same stranger
 ADMIN_PING_EVERY = 24 * 3600.0  # one approval request per stranger per day
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f​-‏‪-‮⁦-⁩]")
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
 
 
 def clean_text(text: str) -> str:

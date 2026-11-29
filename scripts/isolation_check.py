@@ -29,8 +29,11 @@ def check(name: str, ok: bool) -> None:
 
 def admin_get(path: str) -> dict:
     site = os.environ["MOCK_SITE_URL"]
+    if not site.startswith(("http://", "https://")):
+        raise SystemExit("MOCK_SITE_URL must be http(s)")
     req = urllib.request.Request(site + path, headers={"X-Admin-Token": os.environ["ADMIN_TOKEN"]})
-    return json.loads(urllib.request.urlopen(req, timeout=10).read())
+    # Scheme checked above.
+    return json.loads(urllib.request.urlopen(req, timeout=10).read())  # nosec B310
 
 
 async def booking_through_isolated_browser() -> None:
