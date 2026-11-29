@@ -34,7 +34,7 @@ terminals in the project folder:
 uv run uvicorn mock_site.main:app --port 8001                          # 1) mock booking site
 uv run python -m app.bot.main                                          # 2) Telegram bot
 uv run celery -A app.workers.celery_app worker --pool=solo --loglevel=info   # 3) monitor worker
-uv run celery -A app.workers.celery_app beat --loglevel=info                 # 4) scheduler
+uv run celery -A app.workers.celery_app beat --loglevel=info --schedule .run/celerybeat-schedule  # 4) scheduler
 ```
 
 `--pool=solo` is required on Windows. Only one bot instance may poll at a time.

@@ -16,3 +16,4 @@ storage_states/
 .DS_Store
 *.log
 celerybeat-schedule*
+.run/
