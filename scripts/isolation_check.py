@@ -65,6 +65,10 @@ async def browser_has_no_internet() -> None:
                     check(f"browser cannot reach {target}", False)
                 except Exception:
                     check(f"browser cannot reach {target}", True)
+            # Fresh page: a timed-out navigation can still commit its chrome-error page later
+            # and interrupt the next goto on the same page.
+            await page.close()
+            page = await browser.contexts[0].new_page()
             await page.goto(os.environ["MOCK_SITE_URL"] + "/login", timeout=8000)
             check("browser can reach mock_site", "Sign in" in await page.content())
             await browser.close()

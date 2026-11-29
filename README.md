@@ -110,11 +110,33 @@ Logging in with a password in chat is for **testing only** and is enforced to wo
 - Passwords, OTPs and names reach the browser through browser-use `sensitive_data`. The model
   only sees placeholders.
 
+## Run (Docker, Phase 8)
+
+Everything in containers: Postgres, Redis, isolated browser, mock site, migrations, bot,
+worker, beat and the internal API. Secrets come from `.env` (compose interpolation only, never
+baked into images).
+
+```powershell
+docker compose --profile stack up -d --build        # migrate runs first, then the app
+docker compose --profile stack ps                   # migrate "Exited (0)", the rest Up/healthy
+docker compose --profile stack logs -f bot
+docker compose --profile isolated run --rm isolation-check   # 8/8 PASS expected
+docker compose --profile stack stop bot worker beat api      # stop the app, keep the data
+```
+
+Stop the host-run bot first: only one bot may poll. Never run `docker compose --profile … down`
+without naming services: it also removes postgres and redis (the named volumes `pgdata`,
+`redisdata` and `sessions` keep the data, but the services go away). The internal API is on
+`http://127.0.0.1:8080/healthz`. Browser sessions live in the `sessions` volume, separate from the
+host's `storage_states/`, so the first booking in Docker asks for login again.
+
 ## Quality
 
 ```powershell
 uv run ruff check . ; uv run ruff format --check .
 uv run pytest                    # offline tests
+$env:RUN_PG=1; uv run pytest tests/test_persistence.py   # + real Postgres
+sh scripts/security.sh           # pip-audit + bandit + gitleaks (make security)
 $env:RUN_LIVE=1; uv run pytest -m live   # hits real Telegram / Gemini
 # live browser-use run (spends ~6-9 Gemini calls, capped): also needs RUN_BROWSER_USE_LIVE=1
 $env:RUN_LIVE=1; $env:RUN_BROWSER_USE_LIVE=1; uv run pytest -s tests/test_browser_use_live.py

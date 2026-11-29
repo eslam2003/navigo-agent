@@ -1,9 +1,47 @@
-# Local infrastructure. Secrets come from .env (generate them with scripts/gen_secret.py):
-#   POSTGRES_PASSWORD (owner/migrations), POSTGRES_APP_PASSWORD (app role), REDIS_PASSWORD
-# Ports are published on 127.0.0.1 ONLY, never on all interfaces.
+# NaviGo stack. Secrets come from .env through ${VAR} interpolation (generate them with
+# scripts/gen_secret.py); each service gets only the variables it needs. .env is never copied
+# into an image (.dockerignore).
+#
+#   docker compose up -d postgres redis                  # infra only (host-run dev)
+#   docker compose --profile isolated up -d browser mock_site
+#   docker compose --profile stack up -d --build         # everything (Phase 8)
+#   docker compose --profile isolated run --rm isolation-check
+#
+# NEVER `docker compose --profile ... down` without naming services: it removes postgres and
+# redis too. Data survives in the named volumes pgdata/redisdata/sessions, but stop only what
+# you mean to: `docker compose --profile stack stop bot worker beat api`.
+#
+# Ports are published on 127.0.0.1 ONLY. Images are pinned by digest (tag kept for reading).
+
+x-hardening: &hardening
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+
+# Shared by bot, worker and beat. The app role (DML only); the owner role is only for migrate.
+x-app-env: &app-env
+  APP_ENV: ${APP_ENV:-production}
+  TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:?}
+  DATABASE_URL: postgresql+asyncpg://navigo_app:${POSTGRES_APP_PASSWORD:?}@postgres:5432/booking
+  REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379/0
+  ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+  ENCRYPTION_KEYS: ${ENCRYPTION_KEYS:-}
+  MOCK_SITE_URL: http://mock_site:8000
+  ALLOWED_SITE_HOSTS: '["mock_site"]'
+  BROWSER_LAUNCHER_URL: http://browser:9300
+  BROWSER_LAUNCHER_TOKEN: ${BROWSER_LAUNCHER_TOKEN:?}
+  MONITOR_MIN_INTERVAL_SECONDS: ${MONITOR_MIN_INTERVAL_SECONDS:-300}
+  ADMIN_USER_IDS: ${ADMIN_USER_IDS:-}
+  ALLOWED_USER_IDS: ${ALLOWED_USER_IDS:-}
+  ADAPTER_MODE: ${ADAPTER_MODE:-playwright}
+  PERSISTENCE: postgres
+
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
     environment:
       POSTGRES_USER: booking
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (scripts/gen_secret.py)}
@@ -17,6 +55,7 @@ services:
       - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
     security_opt:
       - no-new-privileges:true
+    restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U booking -d booking"]
       interval: 5s
@@ -24,18 +63,26 @@ services:
       retries: 10
 
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    user: redis
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env (scripts/gen_secret.py)}
     # The password goes into a config file inside the container, not into argv (ps).
+    # Snapshots every 60 s with changes (plus on shutdown) into the named volume.
     command:
       - sh
       - -c
-      - printf 'requirepass %s\n' "$$REDIS_PASSWORD" > /tmp/redis.conf && exec redis-server /tmp/redis.conf
+      - printf 'requirepass %s\nsave 60 1\ndir /data\n' "$$REDIS_PASSWORD" > /tmp/redis.conf && exec redis-server /tmp/redis.conf
     ports:
       - "127.0.0.1:6379:6379"
+    volumes:
+      - redisdata:/data
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
+    restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 5s
@@ -43,11 +90,10 @@ services:
       retries: 10
 
   # ---------------------------------------------------------------- isolated browsers (part 4)
-  # `docker compose --profile isolated up -d browser mock_site`
   # The browser has NO volume and NO internet: it sits only on `browsernet` (internal network),
   # where the only site is mock_site. Sessions stay outside, injected/exported over CDP.
   browser:
-    profiles: ["isolated"]
+    profiles: ["isolated", "stack"]
     build:
       context: .
       dockerfile: docker/browser/Dockerfile
@@ -66,30 +112,28 @@ services:
     mem_limit: 1536m
     cpus: 1.5
     pids_limit: 512
+    restart: unless-stopped
     networks: [browsernet]
 
   mock_site:
-    profiles: ["isolated"]
+    profiles: ["isolated", "stack"]
     build:
       context: .
       dockerfile: docker/app/Dockerfile
-    image: navigo-app:1
+    image: navigo-app:2
     command: ["uvicorn", "mock_site.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       APP_ENV: local
       ADMIN_TOKEN: ${ADMIN_TOKEN:?}
-    read_only: true
-    tmpfs: [/tmp]
-    cap_drop: [ALL]
-    security_opt:
-      - no-new-privileges:true
+    <<: *hardening
     mem_limit: 256m
+    restart: unless-stopped
     networks: [browsernet]
 
   # One-shot verification from inside the internal network (no published ports needed).
   isolation-check:
     profiles: ["isolated"]
-    image: navigo-app:1
+    image: navigo-app:2
     depends_on: [browser, mock_site]
     command: ["python", "scripts/isolation_check.py"]
     environment:
@@ -101,12 +145,93 @@ services:
       BROWSER_LAUNCHER_TOKEN: ${BROWSER_LAUNCHER_TOKEN:?}
       MOCK_SITE_URL: http://mock_site:8000
       ALLOWED_SITE_HOSTS: '["mock_site"]'
-    read_only: true
-    tmpfs: [/tmp]
-    cap_drop: [ALL]
-    security_opt:
-      - no-new-privileges:true
+    <<: *hardening
     networks: [browsernet]
+
+  # ---------------------------------------------------------------- application (Phase 8)
+  # Schema + grants with the OWNER role, then exits. The app services wait for it.
+  migrate:
+    profiles: ["stack"]
+    image: navigo-app:2
+    command: ["python", "-m", "app.db.migrate"]
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      TELEGRAM_BOT_TOKEN: "0:migrate-dummy"
+      GEMINI_API_KEY: "migrate-dummy"
+      DATABASE_ADMIN_URL: postgresql+asyncpg://booking:${POSTGRES_PASSWORD:?}@postgres:5432/booking
+    depends_on:
+      postgres: {condition: service_healthy}
+    <<: *hardening
+
+  bot:
+    profiles: ["stack"]
+    image: navigo-app:2
+    command: ["python", "-m", "app.bot.main"]
+    environment:
+      <<: *app-env
+    volumes:
+      - sessions:/app/storage_states
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+      browser: {condition: service_healthy}
+      mock_site: {condition: service_started}
+    <<: *hardening
+    mem_limit: 768m
+    restart: unless-stopped
+    # default: Telegram + Gemini + postgres/redis; browsernet: browser launcher + mock_site
+    networks: [default, browsernet]
+
+  worker:
+    profiles: ["stack"]
+    image: navigo-app:2
+    command: ["celery", "-A", "app.workers.celery_app", "worker", "--pool=solo", "--loglevel=info"]
+    environment:
+      <<: *app-env
+    volumes:
+      - sessions:/app/storage_states
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+      browser: {condition: service_healthy}
+    <<: *hardening
+    mem_limit: 512m
+    restart: unless-stopped
+    networks: [default, browsernet]
+
+  beat:
+    profiles: ["stack"]
+    image: navigo-app:2
+    command: ["celery", "-A", "app.workers.celery_app", "beat", "--loglevel=info",
+              "--schedule", "/tmp/celerybeat-schedule"]
+    environment:
+      <<: *app-env
+    depends_on:
+      redis: {condition: service_healthy}
+    <<: *hardening
+    mem_limit: 256m
+    restart: unless-stopped
+
+  api:
+    profiles: ["stack"]
+    image: navigo-app:2
+    command: ["uvicorn", "app.api.main:app", "--host", "0.0.0.0", "--port", "8000",
+              "--no-server-header"]
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      TELEGRAM_BOT_TOKEN: "0:api-dummy"
+      GEMINI_API_KEY: "api-dummy"
+    ports:
+      - "127.0.0.1:8080:8000"
+    <<: *hardening
+    mem_limit: 256m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
 
 networks:
   browsernet:
@@ -114,3 +239,6 @@ networks:
 
 volumes:
   pgdata:
+  redisdata:
+    name: navigo-agent_redisdata
+  sessions:

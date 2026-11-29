@@ -53,7 +53,10 @@ class Settings(BaseSettings):
             text = Path(self.encryption_keys_file).read_text(encoding="utf-8")
             return [k.strip() for k in text.splitlines() if k.strip()]
         if self.encryption_keys is not None:
-            return [k.strip() for k in self.encryption_keys.get_secret_value().split(",") if k]
+            ring = [k.strip() for k in self.encryption_keys.get_secret_value().split(",")]
+            ring = [k for k in ring if k]
+            if ring:  # empty (e.g. `ENCRYPTION_KEYS=` from compose) falls back to ENCRYPTION_KEY
+                return ring
         return [self.encryption_key.get_secret_value()] if self.encryption_key else []
 
     storage_states_dir: str = "storage_states"

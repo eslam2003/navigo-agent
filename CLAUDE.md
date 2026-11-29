@@ -144,6 +144,30 @@
 - Tests: `tests/test_persistence.py` runs offline on SQLite. Postgres tests run with
   `RUN_PG=1` (they use the real `.env` URLs and clean up after themselves).
 
+## Docker stack (Phase 8)
+- `docker compose --profile stack up -d --build` runs everything. `migrate` (owner role, one-shot)
+  runs first, then `bot`, `worker`, `beat` and `api`, with `browser` and `mock_site` from part 4.
+  The image is `navigo-app:2` (`docker/app/Dockerfile`, with `PYTHONPATH=/app` and `libatomic1`
+  for Playwright's Node driver). The browser image is `navigo-browser:1`.
+- Each service gets only the env it needs (`x-app-env`). `DATABASE_URL`/`REDIS_URL` are built in
+  compose from the passwords with the container hosts `postgres`/`redis`; the `.env` URLs (localhost)
+  are for host-run dev.
+- Hardening on every app service: `read_only`, tmpfs `/tmp`, `cap_drop: ALL`,
+  `no-new-privileges`, non-root (`navigo` uid 10001), memory limits. Redis also runs as `redis`
+  with the named volume `redisdata` (`save 60 1`).
+- Networks: `bot`/`worker` are on `default` + `browsernet` (the launcher and mock_site). `browser`
+  and `mock_site` are only on the internal `browsernet`. Postgres, Redis and the API publish on
+  127.0.0.1 only.
+- Volumes: `pgdata`, `redisdata`, `sessions` (encrypted storage_state; separate from the host
+  `storage_states/`).
+- Digests: base images are pinned by digest. When a tag changes, update the tag and the digest
+  together. `docker/browser/requirements.txt` is the Playwright package (with hashes) taken from
+  `uv.lock`; regenerate it when playwright is upgraded.
+- Never run `docker compose --profile X down` without naming services: it removes postgres and
+  redis too. On 2026-11-29 this happened, and Redis data survived only because it was copied
+  out of the old anonymous volume. Use `stop <services>`.
+- Host-run dev and the Docker bot must not run at the same time (one poller).
+
 ## browser-use adapter (Phase 6)
 - `app/adapters/browser_use_adapter.py` targets browser-use **0.13.14** (pinned).
   - Do NOT upgrade to 1.x. Its only agent action is `python`: model-written code that runs on
@@ -232,7 +256,7 @@
   monitoring, and same-service siblings become `superseded`. `/status` shows recent bookings.
 - [x] Phase 6: browser-use adapter (0.13.14 with an action allowlist). The live run booked
   with 5 Gemini calls.
-- [ ] Security hardening (see SECURITY.md). Part 0 (threat model) and part 5 (infra: 127.0.0.1,
+- [x] Security hardening, parts 0–7 (see SECURITY.md; VPS checklist items stay open there). Part 0 (threat model) and part 5 (infra: 127.0.0.1,
   passwords, Redis requirepass, least-privilege DB role, hardened FastAPI) are done.
   Part 2 (bot access: allowlist + /approve /revoke /users, rate limit, max active requests,
   input validation, `app/bot/access.py`) is done. Its code waits for the owner to set
@@ -249,7 +273,7 @@
   - bandit false positives: `# nosec <id>` on the flagged line, the reason on the line above
     (bandit reads every word after `nosec` as a test id).
 - [x] Phase 7: DB persistence, idempotency, audit log (see "Persistence (Phase 7)")
-- [ ] Phase 8: full Dockerization
+- [x] Phase 8: full Dockerization (see "Docker stack (Phase 8)")
 
 ## Machine / paths (since 2026-11-29)
 - The project lives at `D:\navigo-agent` (moved from `C:\Users\ISLAM\navigo-agent`; `.venv` was
@@ -264,6 +288,9 @@
   `%LOCALAPPDATA%\Programs\DockerDesktop\Docker Desktop.exe` and wait for `docker info`.
 
 ## Known issues
+- `scan_monitoring` calls `setup_logging()`, so after the first task Celery's own
+  "received/succeeded" lines no longer show in the worker log. The scans still run (the
+  `celery` queue stays at 0); our own `monitor scan:` lines still appear.
 - bandit's text report crashes on the Windows console (cp1252) because of Arabic texts: set
   `PYTHONIOENCODING=utf-8` (`scripts/security.sh` does).
 - As of 2026-11-28, `gemini-3.8-flash` (and 3.5 to 3.7) often return 503 or time out, while

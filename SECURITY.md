@@ -67,7 +67,7 @@ layer has to limit the damage.
 |---|---|
 | A malicious or vulnerable package | **[done]** `uv.lock` pins exact versions and hashes. **[done P7]** `scripts/security.sh` (`make security`; on Windows without make: `sh scripts/security.sh`) runs **pip-audit** over the exported `uv.lock` (any known vulnerability fails), **bandit** over `app`, `mock_site` and `scripts` (MEDIUM or HIGH fails; LOW is listed only) and a gitleaks history scan. **First run 2026-11-29:** pip-audit found 75 advisories in four packages that browser-use 0.13.14 pins exactly (anyio 4.12.1, mcp 2.1.1, pillow 12.3.0, pypdf 6.16.2). They are lifted with `[tool.uv] override-dependencies` (anyio ≥4.14.2, mcp ≥2.2.0, pillow ≥13.0.0, pypdf ≥6.21.4,<7), and the full suite, including the real browser-use run against mock_site, passes; pip-audit is now clean. bandit found one HIGH: literal bidi control characters in the `clean_text` regex source (Trojan Source, B613), now written as `\u` escapes. Its four MEDIUM findings were false positives (`/tmp` and `0.0.0.0` inside the isolated launcher container, urlopen of a constant https URL / a scheme-checked URL), each silenced per line with `# nosec <id>` and a reason above it. The 13 LOW findings were reviewed and accepted (password-prompt texts, jitter `random`, `git` subprocess in `check_secrets.py`, a screenshot fallback `except: pass`). **[residual]** the overrides run browser-use on versions it was not released with; re-check them when browser-use is upgraded. |
 | browser-use 0.13 pulls in about 190 extra packages | **[residual]** accepted by the owner (2026-11-29) to keep the library without code execution. Telemetry, cloud sync and the version check are off; its own network calls are blocked at the browser level. |
-| A mutable Docker tag | **[planned P5/Phase 8]** pin images by digest. |
+| A mutable Docker tag | **[done Phase 8]** every base image is pinned by digest (postgres, redis, python-slim, uv, Playwright). The browser image installs the Playwright Python package from `docker/browser/requirements.txt` with `--require-hashes` (the same versions and hashes as `uv.lock`); the Playwright base image no longer ships it. |
 
 ### T5: Network attackers
 | Threat | Mitigation |
@@ -122,7 +122,8 @@ layer has to limit the damage.
   inside a backup.
 
 ## 5. What we cannot fully secure (now)
-1. **The dev laptop is the trust boundary.** Until P4/Phase 8, the browser runs on the host, and
+1. **The dev laptop is the trust boundary.** With the Docker stack (Phase 8) the browser runs only
+   in the isolated container; host-run dev still runs Chromium on the host, and
    `.env` is readable by the Windows user. Mitigation: mock_site only, `ALLOWED_SITE_HOSTS`.
 2. **The Telegram chat itself**: the test-only chat login sends a password through Telegram's
    servers. We delete the message, but Telegram had it. It is restricted to `mock`; real sites

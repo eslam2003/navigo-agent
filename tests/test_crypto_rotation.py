@@ -68,3 +68,14 @@ def test_leak_check_covers_every_key_in_the_ring(keys):
     assert startup.leaked_settings(get_settings(), leaks) == [("encryption_key", "x")]
     use([new])
     assert startup.leaked_settings(get_settings(), leaks) == []
+
+
+def test_empty_key_ring_variable_falls_back_to_encryption_key(monkeypatch):
+    """docker compose passes unset variables as empty strings (`ENCRYPTION_KEYS=`)."""
+    from app.core.config import get_settings
+
+    for empty in ("", " , "):
+        monkeypatch.setenv("ENCRYPTION_KEYS", empty)
+        get_settings.cache_clear()
+        assert len(get_settings().encryption_key_ring()) == 1  # ENCRYPTION_KEY from conftest
+    get_settings.cache_clear()
