@@ -33,6 +33,7 @@ from app.agent.intent import BookingIntent
 from app.agent.prefs import PrefsStore
 from app.agent.requests import BookingRequest, RequestStore
 from app.agent.runner import BookingRunner, Outcome
+from app.bot.access import valid_login_value
 from app.bot.texts import (
     date_text,
     fmt_slot,
@@ -42,8 +43,10 @@ from app.bot.texts import (
     t,
     time_text,
 )
+from app.core.config import get_settings
 
 log = logging.getLogger(__name__)
+audit = logging.getLogger("navigo.audit")
 
 Buttons = list[list[tuple[str, str]]]  # rows of (label, callback_data)
 
@@ -117,7 +120,13 @@ class BookingCoordinator:
 
     async def start_request(
         self, user_id: int, chat_id: int, intent: BookingIntent, full_name: str, lang: str
-    ) -> BookingRequest:
+    ) -> BookingRequest | None:
+        limit = get_settings().max_active_requests_per_user
+        active = self.requests.active(user_id)
+        if len(active) >= limit and self.requests.find_active(user_id, intent) is None:
+            audit.info("event=request_refused user=%s reason=max_active n=%d", user_id, len(active))
+            await self.notifier.send(chat_id, t(lang, "too_many_active", n=len(active)))
+            return None
         req, created = self.requests.create_or_get(
             user_id, intent, chat_id=chat_id, lang=lang, full_name=full_name
         )
@@ -216,6 +225,13 @@ class BookingCoordinator:
             s.prompt_ids.clear()
             if not user_deleted:
                 await self.notifier.send(chat_id, t(s.lang, "delete_failed"))
+        if not valid_login_value(s.ctx.awaiting, value):
+            # Never sent to the site; the user is asked again for the same field.
+            value = ""
+            key = "invalid_otp" if s.ctx.awaiting == "otp" else "invalid_login_input"
+            mid = await self.notifier.send(chat_id, t(s.lang, key))
+            s.prompt_ids.append(mid)
+            return
         try:
             step = await s.provider.submit(s.ctx, value)
         except LLMBudgetExceeded:

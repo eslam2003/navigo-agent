@@ -1,10 +1,10 @@
 """Application settings. The ONLY place secrets are read from the environment."""
 
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import SecretStr
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import SecretStr, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -59,6 +59,22 @@ class Settings(BaseSettings):
     # Mock site (the only site allowed until the owner approves others)
     mock_site_url: str = "http://localhost:8001"
     allowed_site_hosts: list[str] = ["localhost", "127.0.0.1", "mock_site"]
+
+    # Bot access (security part 2). IDs as "1,2" or "[1, 2]". Admins are always allowed.
+    allowed_user_ids: Annotated[list[int], NoDecode] = []
+    admin_user_ids: Annotated[list[int], NoDecode] = []
+    user_rate_per_minute: float = 20.0
+    user_rate_burst: int = 6
+    max_active_requests_per_user: int = 3
+    max_message_chars: int = 1000
+
+    @field_validator("allowed_user_ids", "admin_user_ids", mode="before")
+    @classmethod
+    def _ids(cls, v):
+        if isinstance(v, str):
+            v = v.strip().strip("[]")
+            return [int(x) for x in v.replace(" ", "").split(",") if x]
+        return v
 
     # Internal API (app/api): closed CORS by default, small request bodies.
     api_cors_origins: list[str] = []

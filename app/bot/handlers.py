@@ -16,6 +16,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 
 from app.agent.llm import get_llm
 from app.agent.prefs import resolve_language
+from app.bot.access import AccessStore, clean_text
 from app.bot.booking import BookingCoordinator
 from app.bot.dialogue import respond
 from app.bot.texts import services_list, t
@@ -201,6 +202,70 @@ async def cmd_reset(message: Message, coordinator: BookingCoordinator) -> None:
     await message.answer(t(user_lang(message, coordinator), "reset"))
 
 
+# ---------------------------------------------------------------------- admin
+
+audit = logging.getLogger("navigo.audit")
+
+
+def _target(message: Message) -> int | None:
+    arg = (message.text or "").split(maxsplit=1)[1:]
+    return int(arg[0]) if arg and arg[0].strip().isdigit() else None
+
+
+async def approve_user(bot: Bot, access: AccessStore, admin: int, uid: int) -> str:
+    access.approve(uid)
+    audit.warning("event=access_approved user=%s by=%s", uid, admin)
+    with contextlib.suppress(Exception):  # the user may never have started the bot
+        await bot.send_message(uid, t("ar", "access_approved_user"))
+    return t("ar", "access_approved_admin", uid=uid)
+
+
+@router.message(Command("approve", "revoke", "users"))
+async def cmd_admin(
+    message: Message, bot: Bot, coordinator: BookingCoordinator, access: AccessStore
+) -> None:
+    uid, lang = message.from_user.id, user_lang(message, coordinator)
+    cmd = (message.text or "/").split()[0].lstrip("/").split("@")[0]
+    if not access.is_admin(uid):
+        audit.warning("event=admin_denied user=%s cmd=%s", uid, cmd)
+        await message.answer(t(lang, "admin_only"))
+        return
+    if cmd == "users":
+        ids = access.users()
+        listing = "\n".join(map(str, ids))
+        await message.answer(t(lang, "users_list", n=len(ids), ids=listing))
+        return
+    target = _target(message)
+    if target is None:
+        await message.answer(t(lang, "admin_usage", cmd=cmd))
+        return
+    if cmd == "approve":
+        await message.answer(await approve_user(bot, access, uid, target))
+        return
+    if not access.revoke(target):
+        await message.answer(t(lang, "access_env_user", uid=target))
+        return
+    async with coordinator.user_lock(target):
+        n = await coordinator.cancel_all(target)
+    audit.warning("event=access_revoked user=%s by=%s cancelled=%d", target, uid, n)
+    await message.answer(t(lang, "access_revoked_admin", uid=target, n=n))
+
+
+@router.callback_query(F.data.startswith("acc:ok:"))
+async def on_approve_button(cb: CallbackQuery, bot: Bot, access: AccessStore) -> None:
+    if not access.is_admin(cb.from_user.id):
+        await cb.answer(t("ar", "admin_only"))
+        return
+    target = int(cb.data.rsplit(":", 1)[1])
+    text = await approve_user(bot, access, cb.from_user.id, target)
+    await cb.answer("✅")
+    if cb.message:
+        with contextlib.suppress(Exception):
+            await bot.edit_message_text(
+                text, chat_id=cb.message.chat.id, message_id=cb.message.message_id
+            )
+
+
 # ---------------------------------------------------------------------- text
 
 
@@ -214,16 +279,17 @@ async def on_text(message: Message, bot: Bot, coordinator: BookingCoordinator) -
             await coordinator.handle_login_input(uid, chat_id, message.message_id, message.text)
             return
 
-        lang = user_lang(message, coordinator, message.text)
+        text = clean_text(message.text)  # untrusted: no control/bidi characters reach the LLM
+        if not text:
+            return
+        lang = user_lang(message, coordinator, text)
         manual = coordinator.prefs.get(uid).lang_source == "manual"
         ctx = coordinator.conversations.get(uid)
         replies, progress_id = await run_with_progress(
             bot,
             chat_id,
             lang,
-            respond(
-                ctx, message.text, get_llm(), default_lang=lang, force_lang=lang if manual else None
-            ),
+            respond(ctx, text, get_llm(), default_lang=lang, force_lang=lang if manual else None),
         )
         coordinator.conversations.touch(uid)
         effect, ctx.effect = ctx.effect, None

@@ -35,9 +35,9 @@ layer has to limit the damage.
 ### T1: Random Telegram users
 | Threat | Mitigation |
 |---|---|
-| Anyone can use the bot, spend our Gemini quota and fill Redis | **[planned P2]** `ALLOWED_USER_IDS` allowlist; everyone else gets a polite refusal and is audit-logged. An admin-only `/approve <id>`. |
-| Spam / DoS through messages | **[planned P2]** per-user rate limit (token bucket) + max active requests per user. **[done]** per-user lock serializes processing. |
-| Oversized or odd input reaching the LLM or browser | **[planned P2]** validate and length-limit every message (max chars, strip control characters) before the dialogue/LLM. Usernames/OTP are format-checked. |
+| Anyone can use the bot, spend our Gemini quota and fill Redis | **[done P2]** `AccessMiddleware` runs before every handler (messages and buttons). Allowed = `ADMIN_USER_IDS` + `ALLOWED_USER_IDS` (.env) + users an admin approved (Redis set). Empty means nobody (secure default). Strangers get a polite refusal (at most once per 10 min), and admins get one approval request per stranger per day with an [Approve] button. Only the id is logged (`navigo.audit`: `access_denied`); no name or text is kept. Admin-only commands: `/approve <id>`, `/revoke <id>` (also cancels their active requests), `/users`. |
+| Spam / DoS through messages | **[done P2]** per-user token bucket (`USER_RATE_PER_MINUTE`=20, burst 6); excess updates are dropped with one "slow down" note per 30 s. `MAX_ACTIVE_REQUESTS_PER_USER`=3. A per-user lock serializes processing. **[residual]** the bucket is in memory (it resets on a bot restart); Telegram's own limits still apply. |
+| Oversized or odd input reaching the LLM or browser | **[done P2]** messages over `MAX_MESSAGE_CHARS` (1000) are refused before any handler; `clean_text` drops control and bidi-override characters and NFC-normalizes before the dialogue/LLM. Login values are format-checked before the site sees them (`valid_login_value`: OTP 4–8 digits, no newlines, length caps); invalid ones are re-asked and never submitted. |
 | Pressing another user's buttons | **[done]** callbacks carry a request id and are checked against `user_id` (test: `test_other_users_button_is_rejected`). |
 | Double press = double booking | **[done]** idempotency key `(user, service, slot)` + `BookingRunner.resume(expect=…)`. |
 

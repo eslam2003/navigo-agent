@@ -20,6 +20,7 @@ from app.agent.graph import GraphDeps
 from app.agent.prefs import RedisPrefsStore
 from app.agent.requests import BookingLedger, RedisRequestStore
 from app.agent.runner import BookingRunner
+from app.bot.access import AccessMiddleware, AccessStore, RedisAccessStore
 from app.bot.booking import BookingCoordinator
 from app.bot.handlers import router
 from app.bot.notifier import TelegramNotifier
@@ -56,9 +57,14 @@ def build_coordinator(bot: Bot) -> BookingCoordinator:
     )
 
 
-def build_dispatcher(coordinator: BookingCoordinator) -> Dispatcher:
+def build_dispatcher(coordinator: BookingCoordinator, access: AccessStore) -> Dispatcher:
     dp = Dispatcher()
     dp["coordinator"] = coordinator
+    dp["access"] = access
+    # Before ANY handler: allowlist, per-user rate limit, input length (security part 2).
+    guard = AccessMiddleware(access)
+    dp.message.outer_middleware(guard)
+    dp.callback_query.outer_middleware(guard)
     dp.include_router(router)
     return dp
 
@@ -90,7 +96,12 @@ async def main() -> None:
         settings.monitor_interval_seconds,
     )
     try:
-        await build_dispatcher(coordinator).start_polling(bot)
+        access = RedisAccessStore(
+            redis.Redis.from_url(settings.redis_url.get_secret_value(), decode_responses=True)
+        )
+        if not access.admins():
+            log.warning("ADMIN_USER_IDS is empty: nobody can approve new users")
+        await build_dispatcher(coordinator, access).start_polling(bot)
     finally:
         consumer.cancel()
         with contextlib.suppress(asyncio.CancelledError):

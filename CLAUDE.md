@@ -194,8 +194,10 @@
 - [x] Phase 6: browser-use adapter (0.13.14 with an action allowlist). The live run booked
   with 5 Gemini calls.
 - [ ] Security hardening (see SECURITY.md). Part 0 (threat model) and part 5 (infra: 127.0.0.1,
-  passwords, Redis requirepass, least-privilege DB role, hardened FastAPI) are done. Next is
-  part 2 (bot access), then 1, 3, 4, 6, 7.
+  passwords, Redis requirepass, least-privilege DB role, hardened FastAPI) are done.
+  Part 2 (bot access: allowlist + /approve /revoke /users, rate limit, max active requests,
+  input validation, `app/bot/access.py`) is done. Its code waits for the owner to set
+  `ADMIN_USER_IDS` in `.env` before the bot restarts. Next: 1, 3, 4, 6, 7.
 - [ ] Phase 7: DB persistence, idempotency, audit log
 - [ ] Phase 8: full Dockerization
 

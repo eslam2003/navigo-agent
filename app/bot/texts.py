@@ -21,6 +21,28 @@ T = {
         "lang_choose": "تحب أكلّمك بأنهي لغة؟",
         "lang_set": "تمام، هكلّمك بالعربي من هنا ورايح 👌",
         "lang_auto": "تمام، هرد عليك باللغة اللي بتكتب بيها 👌",
+        "access_denied": (
+            "أهلاً 👋 البوت ده لسه في مرحلة تجريبية ومتاح لمستخدمين محددين بس.\n"
+            "بعتّ طلبك للمسؤول، ولو اتوافق عليه هبلّغك هنا."
+        ),
+        "access_denied_short": "البوت متاح لمستخدمين محددين بس.",
+        "access_request": (
+            "🔐 مستخدم جديد عايز يستخدم البوت.\nID: {uid}\nتوافق؟ (أو /approve {uid})"
+        ),
+        "access_approved_admin": "✅ تمام، المستخدم {uid} بقى مسموح له.",
+        "access_approved_user": "✅ تمت الموافقة! تقدر تستخدم البوت دلوقتي. ابعت /help تعرف إزاي.",
+        "access_revoked_admin": "🚫 المستخدم {uid} اتشال، واتلغى {n} طلب شغال ليه.",
+        "access_env_user": "المستخدم {uid} مسموح له من ملف ‎.env، شيله من هناك.",
+        "admin_only": "الأمر ده للمسؤول بس.",
+        "admin_usage": "الاستخدام: /{cmd} <telegram_id>",
+        "users_list": "المستخدمين المسموح لهم ({n}):\n{ids}",
+        "rate_limited": "⏳ براحة شوية 🙂 استنى ثواني وابعت تاني.",
+        "too_long": "الرسالة طويلة أوي (أقصى حد {max} حرف). اختصرها شوية لو سمحت.",
+        "too_many_active": (
+            "عندك {n} طلبات شغالة بالفعل، وده أقصى عدد. استنى واحد يخلص، أو الغيه بـ /cancel."
+        ),
+        "invalid_login_input": "القيمة دي مش مظبوطة. جرّب تاني.",
+        "invalid_otp": "الكود لازم يكون أرقام بس (من 4 لـ 8 أرقام). ابعته تاني.",
         "mode_choose": "أشتغل على الموقع بأنهي طريقة؟\nدلوقتي: {current}",
         "mode_set": "تمام، هشتغل بطريقة: {mode}",
         "mode_playwright": "العادية (Playwright، من غير ذكاء اصطناعي)",
@@ -134,6 +156,29 @@ T = {
         "lang_choose": "Which language should I use?",
         "lang_set": "OK, I'll talk to you in English from now on 👌",
         "lang_auto": "OK, I'll reply in whatever language you write in 👌",
+        "access_denied": (
+            "Hi 👋 This bot is in a private beta and only available to approved users.\n"
+            "I've sent your request to the admin. I'll let you know here if it's approved."
+        ),
+        "access_denied_short": "This bot is only available to approved users.",
+        "access_request": (
+            "🔐 A new user wants to use the bot.\nID: {uid}\nApprove? (or /approve {uid})"
+        ),
+        "access_approved_admin": "✅ OK, user {uid} is now allowed.",
+        "access_approved_user": "✅ You're approved! You can use the bot now. Send /help to start.",
+        "access_revoked_admin": "🚫 User {uid} removed; {n} active request(s) cancelled.",
+        "access_env_user": "User {uid} is allowed in .env; remove them there.",
+        "admin_only": "This command is for the admin only.",
+        "admin_usage": "Usage: /{cmd} <telegram_id>",
+        "users_list": "Allowed users ({n}):\n{ids}",
+        "rate_limited": "⏳ Easy there 🙂 Please wait a few seconds and try again.",
+        "too_long": "That message is too long (max {max} characters). Please shorten it.",
+        "too_many_active": (
+            "You already have {n} active requests, which is the maximum. Wait for one to "
+            "finish, or cancel with /cancel."
+        ),
+        "invalid_login_input": "That value doesn't look right. Please try again.",
+        "invalid_otp": "The code must be digits only (4 to 8 digits). Please send it again.",
         "mode_choose": "How should I work on the site?\nNow: {current}",
         "mode_set": "OK, I'll use: {mode}",
         "mode_playwright": "standard (Playwright, no AI)",
