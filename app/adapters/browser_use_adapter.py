@@ -516,6 +516,12 @@ class BrowserUseAdapter(SiteAdapter):
             raise LLMBudgetExceeded(f"{name} stopped at its cap ({max_steps} steps)")
         raise AdapterError(f"browser-use task {name} failed: {outcome.status}")
 
+    async def _page_html(self) -> str:
+        return await (await self._page()).content()
+
+    async def _page_text(self) -> str:
+        return await (await self._page()).locator("body").inner_text()
+
     async def _captcha_check(self) -> None:
         """Deterministic: if a CAPTCHA is on the page, hand a screenshot to the human."""
         page = await self._page()
@@ -643,6 +649,12 @@ class BrowserUseAdapter(SiteAdapter):
             self._logged_in = False
             raise SessionExpired("not logged in")
         self._logged_in = True
+        if out.slots:
+            # Never trust the model's list: every id must exist in the page it read.
+            html = await self._page_html()
+            invented = [x.id for x in out.slots if not x.id or x.id not in html]
+            if invented:
+                raise AdapterError(f"agent reported {len(invented)} slot(s) not on the page")
         slots = []
         for x in out.slots:
             try:
@@ -707,4 +719,8 @@ class BrowserUseAdapter(SiteAdapter):
             raise NeedsUserInput("captcha")
         if out.state != "booked" or not out.booking_ref:
             raise AdapterError(f"booking failed: {out.state}")
-        return BookingResult(ref=out.booking_ref.strip(), slot=slot, paid=payment_confirmed)
+        ref = out.booking_ref.strip()
+        if ref not in await self._page_text():
+            # A "booked" claim without the reference on the page is never reported as booked.
+            raise AdapterError("unverified booking claim: reference not shown on the page")
+        return BookingResult(ref=ref, slot=slot, paid=payment_confirmed)

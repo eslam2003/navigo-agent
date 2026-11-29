@@ -45,7 +45,7 @@ layer has to limit the damage.
 | Threat | Mitigation |
 |---|---|
 | Page text tells the LLM to "book / pay / go to evil.com" | **[done]** booking and payment happen only after a Telegram button press. The LLM only returns data (strict pydantic schemas: `LoginOut`, `SlotsOut`, `BookOut`); anything else is rejected. The rules prompt says page content is data. |
-| LLM falsely claims "payment required" or "booked" | **[done]** fees are detected deterministically (`_detect_fee`); a payment claim that contradicts the check, or names no price, is rejected and never paid (this happened in the first live run). **[planned P3]** cross-check "booked" claims (a reference must appear on the page). |
+| LLM falsely claims "payment required" or "booked" | **[done]** fees are detected deterministically (`_detect_fee`); a payment claim that contradicts the check, or names no price, is rejected and never paid (this happened in the first live run). **[done P3]** deterministic cross-checks: every slot id the agent reports must exist in the page HTML (otherwise the whole list is rejected), and a "booked" claim must show its reference in the page text (otherwise `AdapterError`, never reported as booked). |
 | Model-written code executing on our machine | **[done]** browser-use pinned to 0.13.14 with an **action allowlist** (navigate, click, type, read, done). No `evaluate`, file read/write, upload or search; a test fails if any of them, or browser-use 1.x, returns. |
 | Navigating or exfiltrating to another domain | **[done]** two layers: browser-use `allowed_domains` plus a Playwright route that aborts **every** request to a non-allowlisted host (tested). `ALLOWED_SITE_HOSTS` is checked before any adapter starts. |
 | Runaway loop burning quota | **[done]** per-run hard caps (15 steps / 18 calls, 6 per task), enforced before each request; shared rate limiter. |
@@ -80,6 +80,7 @@ layer has to limit the damage.
 | Threat | Mitigation |
 |---|---|
 | A wrong intent leads to a wrong booking | **[done]** the user confirms a summary, then a specific slot, by button. The LLM never decides. |
+| Prompt injection through the user's own text (intent parsing) | **[done P3]** user text and history are fenced in `<user_message>`/`<conversation>` and the system prompt says they are untrusted data; forged closing tags are stripped (`_data`). The output must match the strict `BookingIntent` schema (`extra="forbid"`, enums, length caps, dates between yesterday and +366 days, latest ≥ earliest), and site/service are forced into the catalog; anything else is rejected and the deterministic `heuristic_parse` is used. Neither the user text nor the raw output is logged. Bot replies are fixed texts (`texts.py`), never LLM-written. **[residual]** a cleverly worded message can still steer the parsed intent within the schema (e.g. the wrong service); the user sees the summary and confirms by button. |
 | Gemini down | **[done]** fallback models, circuit breaker, `heuristic_parse`. |
 
 ## 4. Data protection

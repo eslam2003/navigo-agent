@@ -205,7 +205,8 @@
   Part 2 (bot access: allowlist + /approve /revoke /users, rate limit, max active requests,
   input validation, `app/bot/access.py`) is done. Its code waits for the owner to set
   `ADMIN_USER_IDS` in `.env` (done; owner verified the ID). Part 1 (gitleaks hook + history scan,
-  key ring) is done. Next: 3, 4, 6, 7.
+  key ring) is done. Part 3 (prompt injection: fenced untrusted text, strict intent schema,
+  agent claims cross-checked against the page) is done. Next: 4, 6, 7.
 - [ ] Phase 7: DB persistence, idempotency, audit log
 - [ ] Phase 8: full Dockerization
 

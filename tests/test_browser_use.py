@@ -95,13 +95,20 @@ class ScriptedRunner:
         return TaskOutcome("completed", out, steps=self.steps)
 
 
-def adapter(runner, state=COOKIES):
-    return BrowserUseAdapter(
+def adapter(runner, state=COOKIES, page="p-1 p-2 bad MB-1 MB-1234"):
+    """Adapter with a fake runner; `page` is what the deterministic cross-checks see."""
+    a = BrowserUseAdapter(
         "http://localhost:8001",
         state,
         services={"passport": "Passport Renewal"},
         task_runner=runner,
     )
+
+    async def page_content():
+        return page
+
+    a._page_html = a._page_text = page_content
+    return a
 
 
 # ---------------------------------------------------------------- budget
@@ -586,3 +593,29 @@ async def test_deterministic_fee_check_on_real_forms(site):
         assert await a._detect_fee(SlotInfo(free.id, "passport", free.start)) == NO_FEE
     finally:
         await a.close()
+
+
+async def test_invented_slots_are_rejected():
+    from app.adapters.base import AdapterError
+
+    runner = ScriptedRunner(
+        SlotsOut(logged_in=True, slots=[SlotOut(id="p-1", start="2026-12-01T09:00"),
+                                        SlotOut(id="ghost-9", start="2026-12-01T10:00")])
+    )  # fmt: skip
+    with pytest.raises(AdapterError):
+        await adapter(runner).list_slots("passport")
+
+
+async def test_booking_claim_must_show_the_reference(monkeypatch):
+    from app.adapters.base import AdapterError
+    from app.adapters.browser_use_adapter import NO_FEE
+
+    a = adapter(ScriptedRunner(BookOut(state="booked", booking_ref="MB-FAKE")), page="Thanks!")
+
+    async def no_fee(slot):
+        return NO_FEE
+
+    monkeypatch.setattr(a, "_detect_fee", no_fee)
+    with pytest.raises(AdapterError) as e:
+        await a.book(SlotInfo("p-1", "passport", datetime(2026, 12, 1, 9)), "Demo User")
+    assert "unverified booking claim" in str(e.value)
