@@ -49,6 +49,9 @@ T = {
         "status_head": "طلباتك الشغالة:",
         "status_item": "{n}) {service} — {date}{time}\n   المراقبة: {monitor}\n   الحالة: {state}",
         "status_draft": "وعندك طلب لسه ما أكّدتوش:\n{summary}",
+        "status_booked_head": "اتحجزلك في آخر 24 ساعة:",
+        "status_booked_item": "✅ {service} — 📅 {when}\n   رقم الحجز: {ref}",
+        "monitor_superseded": "ووقفت مراقبة طلب {service} التاني، عشان خلاص اتحجزلك 👍",
         "mon_pending": "هتبدأ حالاً",
         "mon_on": "شغالة 👀",
         "mon_off": "لأ",
@@ -155,6 +158,11 @@ T = {
             "{n}) {service} — {date}{time}\n   Monitoring: {monitor}\n   Status: {state}"
         ),
         "status_draft": "And a request you haven't confirmed yet:\n{summary}",
+        "status_booked_head": "Booked in the last 24 hours:",
+        "status_booked_item": "✅ {service} — 📅 {when}\n   Reference: {ref}",
+        "monitor_superseded": (
+            "I also stopped monitoring your other {service} request, since it's booked 👍"
+        ),
         "mon_pending": "starting now",
         "mon_on": "running",
         "mon_off": "no",

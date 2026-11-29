@@ -9,7 +9,7 @@ must persist changes with `update()` / `update_if()`. Phase 7 moves durable reco
 import json
 import secrets
 import threading
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 
 from app.agent.intent import BookingIntent
@@ -23,7 +23,8 @@ ACTIVE_STATUSES = {
     "monitoring",
 }
 MONITORING_STATUSES = {"monitoring_pending", "monitoring"}
-TERMINAL_STATUSES = {"booked", "cancelled", "failed", "no_slots"}
+# superseded: monitoring stopped because the user booked the same service via another request
+TERMINAL_STATUSES = {"booked", "cancelled", "failed", "no_slots", "superseded"}
 
 
 @dataclass
@@ -34,6 +35,8 @@ class BookingRequest:
     status: str = "searching"
     created_at: datetime = field(default_factory=datetime.now)
     booking_ref: str | None = None
+    booked_at: float | None = None  # epoch seconds
+    booked_slot: str | None = None  # ISO start of the booked slot
     # where/how to talk to the user (the worker notifies through the bot)
     chat_id: int | None = None
     lang: str = "ar"
@@ -64,7 +67,9 @@ class BookingRequest:
         d = json.loads(raw)
         d["intent"] = BookingIntent.model_validate(d["intent"])
         d["created_at"] = datetime.fromisoformat(d["created_at"])
-        return cls(**d)
+        # tolerate fields written by a newer process (bot/worker restarted at different times)
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in d.items() if k in known})
 
 
 def request_key(user_id: int, i: BookingIntent) -> tuple:
@@ -168,6 +173,32 @@ class RequestStore:
 
     def with_status(self, *statuses: str) -> list[BookingRequest]:
         return [r for r in self.all() if r.status in statuses]
+
+    def recent_booked(self, user_id: int, since: float, limit: int = 3) -> list[BookingRequest]:
+        """The user's bookings made at/after `since` (epoch seconds), newest first."""
+        booked = [
+            r
+            for r in self.all()
+            if r.user_id == user_id and r.status == "booked" and (r.booked_at or 0) >= since
+        ]
+        booked.sort(key=lambda r: r.booked_at or 0, reverse=True)
+        return booked[:limit]
+
+    def supersede_monitoring(self, booked: BookingRequest) -> list[BookingRequest]:
+        """Stop the user's other monitored requests for the service that was just booked."""
+        out = []
+        for r in self.with_status(*MONITORING_STATUSES):
+            if (
+                r.id != booked.id
+                and r.user_id == booked.user_id
+                and r.intent.site == booked.intent.site
+                and r.intent.service == booked.intent.service
+            ):
+                # update_if: the worker may be moving it to "searching" right now
+                done = self.update_if(r.id, MONITORING_STATUSES, status="superseded")
+                if done is not None:
+                    out.append(done)
+        return out
 
 
 class RedisRequestStore(RequestStore):

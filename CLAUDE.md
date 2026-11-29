@@ -81,8 +81,15 @@
 - Known limitation until Phase 7: the LangGraph checkpointer and the booking ledger live in
   memory in the bot process. If the bot restarts, any confirmation that is still waiting is lost;
   the request stays in Redis.
-- Language: the first contact uses Telegram `language_code`. After that the bot follows the
-  language the user writes in. Commands are localized.
+- Language (`app/agent/prefs.py`, Redis `UserPrefs`, survives restarts): manual `/lang ar|en`
+  wins, then the language just written, then the language last written, then Telegram
+  `language_code` on first contact. Commands and buttons follow it. `/lang auto` resets.
+- After a booking: the request becomes `booked` (with `booked_at`, `booked_slot`), so the worker
+  never picks it again. Other monitored requests of the same user for the same site+service are
+  set to `superseded` (via `update_if`) and the user is told. `/status` lists active requests
+  plus bookings from the last 24 h with their reference.
+- `BookingRequest.from_json` ignores unknown fields (mixed versions don't crash), but after
+  changing the model still restart the bot AND the worker.
 
 ## Conventions
 - Python 3.12 via uv. Use `uv add` and `uv sync`; never pip.

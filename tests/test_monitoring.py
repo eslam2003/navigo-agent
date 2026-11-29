@@ -176,6 +176,9 @@ async def test_cancelled_and_booked_requests_are_not_monitored(env):
     site, store, events, svc, clock, created, req, _ = env
     store.update(req.id, status="cancelled")
     assert (await svc.run_due())["checked"] == 0
+    store.update(req.id, status="booked", next_check_at=None)
+    clock.t += 10 * INTERVAL
+    assert (await svc.run_due())["checked"] == 0 and svc.due() == []
 
 
 # ---------------------------------------------------------------- shared Redis store
@@ -251,6 +254,50 @@ async def test_slot_found_event_offers_slot_and_books(env, bot):
     assert r.status == "awaiting_confirmation" and r.run == 1
     await coord.on_button(1, 11, callback_data(req.id, "confirm"), "ar")
     assert notifier.last()["text"].startswith("تم الحجز ✅") and site.book_calls == 1
+
+
+async def test_booked_request_leaves_monitoring_and_shows_as_booked(env, bot):
+    from datetime import timedelta
+
+    from app.bot.booking import callback_data
+    from tests.fakes import BASE
+
+    site, store, events, svc, clock, created, req, _ = env
+    coord, notifier = bot
+    # another monitored request for the same service, but a later window (stays monitoring),
+    # and one for a different service
+    later = (BASE + timedelta(days=60)).date()
+    other, _ = store.create_or_get(
+        1, intent(date_flexible=False, earliest=later), chat_id=11, lang="ar"
+    )
+    store.update(other.id, status="monitoring_pending")
+    visa, _ = store.create_or_get(1, intent(service="visa"), chat_id=11, lang="ar")
+    store.update(visa.id, status="monitoring_pending")
+    await svc.run_due()
+
+    site.add("passport", 3)
+    clock.t += INTERVAL * 1.3
+    await svc.run_due()
+    assert [e["request_id"] for e in events.items] == [req.id]
+    await coord.handle_event(events.items[-1])
+    await coord.on_button(1, 11, callback_data(req.id, "confirm"), "ar")
+
+    b = store.get(req.id)
+    assert b.status == "booked" and b.booking_ref and b.booked_at and b.booked_slot
+    assert store.get(other.id).status == "superseded"
+    assert notifier.last()["text"] == AR["monitor_superseded"].format(service="تجديد جواز السفر")
+    assert store.get(visa.id).status == "monitoring"  # other services are untouched
+
+    # never checked again, however long we wait
+    clock.t += 100 * INTERVAL
+    assert {r.id for r in svc.due()} == {visa.id}
+
+    # /status lists it under "booked" with its reference, not under active requests
+    status = coord.status_text(1, "ar")
+    active_part, booked_part = status.split(AR["status_booked_head"])
+    assert "تجديد جواز السفر" not in active_part  # only the visa request is still active
+    assert "تجديد جواز السفر" in booked_part and b.booking_ref in booked_part
+    assert "Booked in the last 24 hours" in coord.status_text(1, "en")
 
 
 async def test_slot_gone_before_bot_acts_goes_back_to_monitoring(env, bot):

@@ -11,6 +11,7 @@ Password handling (ChatCredentialProvider, testing only):
 
 import asyncio
 import logging
+import time
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -44,6 +45,8 @@ from app.bot.texts import (
 log = logging.getLogger(__name__)
 
 Buttons = list[list[tuple[str, str]]]  # rows of (label, callback_data)
+
+RECENT_BOOKED_SECONDS = 24 * 3600  # /status lists bookings made in the last day
 
 
 class Notifier(Protocol):
@@ -269,6 +272,21 @@ class BookingCoordinator:
                         state=t(lang, f"st_{r.status}"),
                     )
                 )
+        booked = self.requests.recent_booked(user_id, since=time.time() - RECENT_BOOKED_SECONDS)
+        if booked:
+            items = [
+                t(
+                    lang,
+                    "status_booked_item",
+                    service=service_text(r.intent, lang),
+                    when=fmt_slot(datetime.fromisoformat(r.booked_slot), lang)
+                    if r.booked_slot
+                    else "—",
+                    ref=r.booking_ref or "—",
+                )
+                for r in booked
+            ]
+            lines.append("\n".join([t(lang, "status_booked_head"), *items]))
         if ctx.intent is not None and not ctx.finalized and ctx.intent.service:
             draft = ctx.intent.model_copy(update={"language": lang})
             lines.append(t(lang, "status_draft", summary=summary(draft)))
@@ -301,7 +319,14 @@ class BookingCoordinator:
         status, state = out.state.get("status"), out.state
         if status == "booked":
             b = state["booking"]
-            self.requests.update(req.id, status="booked", booking_ref=b["ref"])
+            booked = self.requests.update(
+                req.id,
+                status="booked",
+                booking_ref=b["ref"],
+                booked_at=time.time(),
+                booked_slot=(b.get("slot") or {}).get("start"),
+            )
+            stopped = self.requests.supersede_monitoring(booked) if booked else []
             if b.get("duplicate"):
                 await self.notifier.send(chat_id, t(lang, "booked_dup", ref=b["ref"]))
             else:
@@ -315,6 +340,11 @@ class BookingCoordinator:
                         service=service_text(req.intent, lang),
                         when=when,
                     ),
+                )
+            if stopped:
+                await self.notifier.send(
+                    chat_id,
+                    t(lang, "monitor_superseded", service=service_text(req.intent, lang)),
                 )
         elif status == "monitoring_pending":
             # the monitoring worker picks this up automatically
