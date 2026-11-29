@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.config import get_settings
+from app.core.startup import enforce_startup
 
 SECURITY_HEADERS = {
     b"x-content-type-options": b"nosniff",
@@ -80,6 +81,7 @@ class SecurityMiddleware:
 
 def create_app() -> FastAPI:
     s = get_settings()
+    enforce_startup("api", s)
     local = s.app_env == "local"
     app = FastAPI(
         title="NaviGo API",

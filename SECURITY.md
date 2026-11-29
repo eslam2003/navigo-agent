@@ -138,6 +138,9 @@ layer has to limit the damage.
    button and stored in the audit log.
 
 ## 6. Production checklist (VPS: document only)
+- [ ] **BLOCKING: rotate the leaked keys (incident 2026-11-28) before any deployment or real-site
+  integration.** Enforced at startup: with `APP_ENV=production` the bot, worker and API refuse to
+  run while a configured secret matches `security/leaked_fingerprints.json`.
 - [ ] SSH: keys only (`PasswordAuthentication no`, `PermitRootLogin no`), a non-root deploy user
 - [ ] Firewall (ufw/nftables): allow 22 (ideally from a fixed IP) and 443 only; deny inbound otherwise
 - [ ] fail2ban on sshd (and nginx auth if added)
@@ -218,7 +221,7 @@ Signs: denied-access spikes, rate-limit hits, prompt-injection-like messages, ma
 
 | Date | Incident | Actions | Status / verified |
 |---|---|---|---|
-| 2026-11-28 | The Telegram bot token and the Gemini API key were pasted into a chat (an AI assistant conversation). | Owner rotates both (7.1, 7.2). | **Open:** rotation by the Owner. The Owner says the new values are in `.env`. Waiting for the Owner's confirmation, plus `scripts/check_revoked.py telegram` and `gemini` showing the old values are rejected. Also check git history (P1 gitleaks scan). |
+| 2026-11-28 | The Telegram bot token and the Gemini API key were pasted into a chat (an AI assistant conversation). | Owner rotates both (7.1, 7.2). | **OPEN (accepted risk, owner decision 2026-11-29):** the leaked token and key stay in use until the project is finished (development only, mock_site only), then they are rotated (7.1, 7.2) and verified with `scripts/check_revoked.py telegram` / `gemini`. **Enforced:** their fingerprints are in `security/leaked_fingerprints.json`, and `app.core.startup` refuses to start with `APP_ENV=production` while the configured token or key matches one. Also check git history (P1 gitleaks scan). |
 
 ## 9. Reporting
 Security issues: contact the owner directly. Never in a public issue.

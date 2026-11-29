@@ -1,0 +1,15 @@
+{
+  "incidents": [
+    {
+      "date": "2026-11-28",
+      "fingerprints": {
+        "telegram_bot_token": [
+          "fd10ff96702224de"
+        ],
+        "gemini_api_key": [
+          "b2b2e408fee02898"
+        ]
+      }
+    }
+  ]
+}

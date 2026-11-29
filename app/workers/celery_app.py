@@ -8,8 +8,11 @@ Windows (local):
 from celery import Celery
 
 from app.core.config import get_settings
+from app.core.startup import enforce_startup
 
 settings = get_settings()
+# Worker AND beat import this module: refuse APP_ENV=production with leaked secrets.
+enforce_startup("celery")
 
 celery_app = Celery(
     "navigo", broker=settings.redis_url.get_secret_value(), include=["app.workers.tasks"]

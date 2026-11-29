@@ -26,6 +26,7 @@ from app.bot.handlers import router
 from app.bot.notifier import TelegramNotifier
 from app.core.config import get_settings
 from app.core.logging import setup_logging
+from app.core.startup import enforce_startup
 from app.workers.events import consume_events
 
 log = logging.getLogger(__name__)
@@ -80,6 +81,7 @@ async def set_commands(bot: Bot) -> None:
 
 async def main() -> None:
     setup_logging()
+    enforce_startup("bot")  # refuses APP_ENV=production with leaked secrets
     settings = get_settings()
     bot = Bot(settings.telegram_bot_token.get_secret_value())
     await set_commands(bot)
