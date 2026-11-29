@@ -46,7 +46,10 @@
 - [x] Phase 0: scaffolding, secrets, env, docker-compose
 - [x] Phase 1: mock_site (`uv run uvicorn mock_site.main:app --port 8001`, admin token `admin`)
 - [x] Phase 2: bot and Gemini intent parsing (`uv run python -m app.bot.main`)
-- [ ] Phase 3: Playwright adapter and encrypted sessions
+  - Conversation memory per user (30 min, `app/agent/conversation.py`). Dialogue logic lives
+    in `app/bot/dialogue.py`. All texts are in `app/bot/texts.py`: Egyptian Arabic, never MSA,
+    never LLM-written.
+- [x] Phase 3: Playwright adapter (`app/adapters/mock_playwright.py`) and Fernet session store
 - [ ] Phase 4: LangGraph flow with confirmation buttons
 - [ ] Phase 5: Celery monitoring
 - [ ] Phase 6: browser-use adapter
@@ -60,3 +63,10 @@
   down, `heuristic_parse` keeps the bot usable.
 - Git commits: on Windows, use the Bash tool with a heredoc. PowerShell 5.1 does not pipe
   here-strings to `git commit -F -`.
+- Docker Desktop is installed per-user at `%LOCALAPPDATA%\Programs\DockerDesktop\resources\bin`.
+  In the agent's PowerShell tool, `docker compose` and some process cmdlets fail with
+  "Access is denied". Run them from the Bash tool instead.
+- Chromium: `uv run playwright install chromium` must show "downloaded to …". A stale
+  `ms-playwright\__dirlock` once made it exit 0 without installing anything.
+- Only one bot instance may poll at a time. Stop the old `python -m app.bot.main` before
+  starting a new one.
