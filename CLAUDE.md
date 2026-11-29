@@ -138,7 +138,8 @@
   tokens, 45 s in browser-use (60 s wall). Session check and slot list were correct.
   - It did not book: the model claimed `payment_required` on the free form. That is fixed by
     the deterministic `NO_FEE` and by rejecting unverified claims.
-  - A second live run needs the owner's OK.
+  - Second live run, 2026-11-29 (once): **booked**. 5 calls, 7,664 input / 635 output tokens,
+    44 s (56 s wall). Session check, slot list and booking were all correct.
 
 ## Conventions
 - Python 3.12 via uv. Use `uv add` and `uv sync`; never pip.
@@ -178,8 +179,8 @@
 - [x] Phase 5: Celery monitoring (worker + beat, Redis-shared requests, worker→bot events)
 - [x] After Phase 5: reply language persisted per user + `/lang`. A booked request leaves
   monitoring, and same-service siblings become `superseded`. `/status` shows recent bookings.
-- [ ] Phase 6: browser-use adapter (0.13.14, allowlist). The code and offline tests are done.
-  The first live run did not book (see above). Fixed; a re-run is waiting for the owner's OK.
+- [x] Phase 6: browser-use adapter (0.13.14 with an action allowlist). The live run booked
+  with 5 Gemini calls.
 - [ ] Phase 7: DB persistence, idempotency, audit log
 - [ ] Phase 8: full Dockerization
 
