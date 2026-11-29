@@ -533,3 +533,56 @@ async def test_network_guard_blocks_requests_to_other_hosts(site):
         assert "example.invalid" in a.blocked_requests
     finally:
         await a.close()
+
+
+async def test_free_form_tells_the_agent_there_is_no_fee(monkeypatch):
+    from app.adapters.browser_use_adapter import NO_FEE
+
+    runner = ScriptedRunner(BookOut(state="booked", booking_ref="MB-1"))
+    a = adapter(runner)
+
+    async def no_fee(slot):
+        return NO_FEE
+
+    monkeypatch.setattr(a, "_detect_fee", no_fee)
+    slot = SlotInfo("p-1", "passport", datetime(2026, 12, 1, 9))
+    assert (await a.book(slot, "Demo User")).ref == "MB-1"
+    assert "no fee (checked)" in runner.calls[0]["task"]
+
+
+async def test_unverified_payment_claim_is_never_trusted(monkeypatch):
+    """Live run 2026-11-29: the model claimed payment_required on a free form, no amount."""
+    from app.adapters.base import AdapterError
+    from app.adapters.browser_use_adapter import NO_FEE
+
+    slot = SlotInfo("p-1", "passport", datetime(2026, 12, 1, 9))
+    for found, claim in ((NO_FEE, "I confirm paying 150 EGP"), (None, None)):
+        a = adapter(ScriptedRunner(BookOut(state="payment_required", fee_text=claim)))
+
+        async def detect(slot, found=found):
+            return found
+
+        monkeypatch.setattr(a, "_detect_fee", detect)
+        with pytest.raises(AdapterError) as e:
+            await a.book(slot, "Demo User")
+        assert not isinstance(e.value, PaymentConfirmationRequired)
+
+
+@pytest.mark.browser
+async def test_deterministic_fee_check_on_real_forms(site):
+    from app.adapters.browser_use_adapter import NO_FEE
+
+    STATE.reset()
+    paid = STATE.add_slot("visa", datetime.now() + timedelta(days=2))
+    free = STATE.free_slots("passport")[0]
+    a = BrowserUseAdapter(site, None, task_runner=ScriptedRunner())
+    try:
+        # logged out: the site redirects to its login form -> inconclusive, never "no fee"
+        assert await a._detect_fee(SlotInfo(free.id, "passport", free.start)) is None
+        await (await a._page()).context.add_cookies(
+            [{"name": "mb_session", "value": STATE.new_session("demo"), "url": site}]
+        )
+        assert await a._detect_fee(SlotInfo(paid.id, "visa", paid.start)) == ("150", "EGP")
+        assert await a._detect_fee(SlotInfo(free.id, "passport", free.start)) == NO_FEE
+    finally:
+        await a.close()

@@ -95,6 +95,8 @@ FORBIDDEN_ACTIONS = frozenset(
      "extract", "screenshot", "save_as_pdf"}
 )  # fmt: skip
 
+NO_FEE = "no_fee"  # _detect_fee: a booking form was inspected and has no fee
+
 CAPTCHA_SELECTORS = (
     "[data-testid*=captcha i], [id*=captcha i], [class*=captcha i], [name*=captcha i], "
     "img[alt*=captcha i], iframe[src*=recaptcha], iframe[src*=hcaptcha], iframe[src*=turnstile]"
@@ -591,14 +593,24 @@ class BrowserUseAdapter(SiteAdapter):
 
     # ------------------------------------------------------------ slots & booking
 
-    async def _detect_fee(self, slot: SlotInfo) -> tuple[str | None, str | None] | None:
+    async def _detect_fee(self, slot: SlotInfo) -> tuple[str | None, str | None] | str | None:
         """Open the booking form with Playwright and look for a checkbox whose label states a
-        price (e.g. "I confirm paying 150 EGP"). Returns (amount, currency) or None."""
+        price (e.g. "I confirm paying 150 EGP").
+
+        Returns (amount, currency) if there is a fee, NO_FEE if a form was found without one,
+        None if inconclusive (unknown layout)."""
         page = await self._page()
         url = f"{self.base_url}/book/{slot.id}"
         ensure_allowed(url)
         try:
             await page.goto(url, timeout=15_000)
+            redirected = urlparse(page.url).path.rstrip("/") != urlparse(url).path.rstrip("/")
+            if (
+                redirected  # e.g. sent to the login page
+                or not await page.locator("form").count()
+                or await page.locator("input[type=password]").count()
+            ):
+                return None
             boxes = page.locator("input[type=checkbox]")
             for i in range(await boxes.count()):
                 label = await boxes.nth(i).evaluate(
@@ -608,6 +620,8 @@ class BrowserUseAdapter(SiteAdapter):
                 amount, currency = parse_money(label or "")
                 if amount:
                     return amount, currency
+            text = await page.locator("form").first.inner_text()
+            return None if parse_money(text)[0] else NO_FEE  # a price elsewhere: let the agent
         except Exception:  # unknown layout: let the agent handle it (it also stops for fees)
             log.info("deterministic fee check inconclusive for slot %s", slot.id)
         return None
@@ -646,15 +660,18 @@ class BrowserUseAdapter(SiteAdapter):
         # cache instead of paying for the same LLM steps again.
         if not payment_confirmed and slot.id in self._payment_info:
             raise PaymentConfirmationRequired(*self._payment_info[slot.id])
+        fee = None
         if not payment_confirmed:
             # Deterministic fee check first (0 LLM calls): the payment round trip is never
             # charged to the LLM budget when the form shows a fee checkbox with an amount.
             fee = await self._detect_fee(slot)
-            if fee is not None:
+            if isinstance(fee, tuple):
                 self._payment_info[slot.id] = fee
                 raise PaymentConfirmationRequired(*fee)
         if payment_confirmed:
             pay = "The user APPROVED the fee: tick the payment/fee confirmation, then submit once."
+        elif fee == NO_FEE:
+            pay = "This booking has no fee (checked): fill the form and submit once."
         else:
             pay = (
                 "If the form has a payment/fee confirmation, do NOT tick it and do NOT submit: "
@@ -674,6 +691,10 @@ class BrowserUseAdapter(SiteAdapter):
             if payment_confirmed:
                 raise AdapterError("payment confirmation was not accepted by the site")
             info = parse_money(out.fee_text or "")
+            if fee == NO_FEE or info[0] is None:
+                # LLM claim contradicts the deterministic check or names no price: never trust
+                # it, never pay, stop this run safely.
+                raise AdapterError("unverified payment claim from the agent")
             self._payment_info[slot.id] = info
             raise PaymentConfirmationRequired(*info)
         if out.state == "slot_unavailable":

@@ -92,37 +92,53 @@
   changing the model still restart the bot AND the worker.
 
 ## browser-use adapter (Phase 6)
-- `app/adapters/browser_use_adapter.py` targets browser-use **1.x**, which is NOT the 0.x API.
-  - The model writes Python cells that drive the page through CDP helpers. That code runs on
-    this machine and is not a sandbox. This is acceptable for mock_site only. Sandbox it before
-    any real site.
-  - The default `Browser()` is a *cloud* browser and the default LLM is `bu-4.0`. We always
-    pass `cdp_url` and `ChatGoogle`.
+- `app/adapters/browser_use_adapter.py` targets browser-use **0.13.14** (pinned).
+  - Do NOT upgrade to 1.x. Its only agent action is `python`: model-written code that runs on
+    this machine and cannot be disabled. A test fails if 1.x is installed.
+  - 0.13 has an action registry. `build_tools()` keeps an allowlist (`ALLOWED_ACTIONS`:
+    navigate, click, input, scroll, read actions, done) and raises if anything else is
+    registered.
+  - These are never allowed (`FORBIDDEN_ACTIONS`): evaluate (JS), file read and write, upload,
+    web search, extract, and screenshot/PDF.
 - Hybrid design. We launch our own Chromium with Playwright: a persistent context in a temp dir,
   started with `--remote-debugging-port=0`. Cookies come from the encrypted `storage_state` and
-  are exported back when we finish. browser-use attaches with `Browser(cdp_url=…,
-  keep_alive=True, allowed_domains=…)`.
-  - Deterministic code (no LLM) handles: CAPTCHA detection and screenshots
-    (`CAPTCHA_SELECTORS`), "no cookies, so not logged in", and the logged-in state after
-    login/OTP.
+  are exported back when we finish.
+  - A Playwright `route` aborts every request to a host that is not allowlisted. This is a
+    network-level guard. browser-use attaches with `BrowserSession(cdp_url=…, keep_alive=True,
+    allowed_domains=…)`.
+  - Deterministic code (no LLM) handles: CAPTCHA detection and screenshots, "no cookies, so not
+    logged in", and the logged-in state after login/OTP.
+  - It also handles fee detection (`_detect_fee`: a checkbox label with a price). It returns
+    (amount, currency), `NO_FEE`, or None when inconclusive (redirect or login form), and
+    costs 0 LLM calls.
+  - An agent `payment_required` claim that contradicts `NO_FEE`, or names no price, raises
+    `AdapterError`. It is never trusted, and nothing is paid.
   - The payment stop is cached per slot, because the graph re-runs `book` on resume.
-- Secrets (username, password, OTP, full name) go only through `sensitive_data` and
-  `type_secret`. Task texts never contain them, and a test asserts the model never sees them.
-- Budget: one `LLMBudget` per adapter, which means one per booking run (task id).
-  - Each task gets min(`BROWSER_USE_TASK_MAX_STEPS`, what is left). One request is kept in
-    reserve for the delivery repair.
-  - When the budget is used up, `LLMBudgetExceeded` is raised. The graph returns
-    `failed/llm_budget` (never monitoring) and the chat sends `llm_budget_reached`.
-  - The run also sets `judge=False`, `use_vision=False` and `reasoning="low"`. Telemetry and
-    update checks are turned off through env.
-- Selection: `AdapterRegistry(mode_for=…)` in the bot uses `/mode` (`UserPrefs.adapter_mode`)
-  first, then `ADAPTER_MODE` (default `playwright`). The worker has no `mode_for`, so it is
-  always Playwright and monitoring costs no LLM calls.
+- Secrets (username, password, OTP, full name) go only through `sensitive_data` as
+  `<secret>name</secret>` placeholders. A test asserts that the model never sees the values.
+- `LimitedChatModel` wraps `ChatGoogle`, whose own retries are off.
+  - Every request goes through the process-wide limiter (`app.agent.llm.get_limiter`, which
+    intent parsing shares).
+  - A 429 means cool-down and wait (`with_retry`).
+  - The budget is charged BEFORE each request (a hard call cap), and tokens are counted.
+- Budget: one `LLMBudget` per adapter, which means one per booking run.
+  - Each task gets min(`BROWSER_USE_TASK_MAX_STEPS`, what is left).
+  - When the budget is used up, `LLMBudgetExceeded` is raised, then `failed/llm_budget`, and
+    the chat sends `llm_budget_reached`.
+- Extra calls are turned off: judge, planning, message compaction, key verification and the
+  extract LLM. `flash_mode`, no vision, and `directly_open_url` (the task URL opens with 0
+  calls). Telemetry, cloud sync and the version check are off.
+- Selection: `/mode` (per user), then `ADAPTER_MODE` (default `playwright`). The worker always
+  uses Playwright.
 - Tests:
-  - Offline, `tests/test_browser_use.py` drives the REAL browser-use agent against mock_site
-    with a scripted pydantic-ai `FunctionModel`. It makes zero LLM calls and covers the CDP
-    attach, `type_secret`, the domain guard, payment and booking.
-  - Live, `tests/test_browser_use_live.py` needs `RUN_LIVE=1` AND `RUN_BROWSER_USE_LIVE=1`.
+  - Offline, `tests/test_browser_use.py` drives the REAL browser-use against mock_site with a
+    scripted chat model, at 0 LLM calls.
+  - Live needs `RUN_LIVE=1` and `RUN_BROWSER_USE_LIVE=1`.
+- Live run 2026-11-29 (once, `gemini-3.5-flash-lite`): 6 calls, 9,603 input / 950 output
+  tokens, 45 s in browser-use (60 s wall). Session check and slot list were correct.
+  - It did not book: the model claimed `payment_required` on the free form. That is fixed by
+    the deterministic `NO_FEE` and by rejecting unverified claims.
+  - A second live run needs the owner's OK.
 
 ## Conventions
 - Python 3.12 via uv. Use `uv add` and `uv sync`; never pip.
@@ -162,8 +178,8 @@
 - [x] Phase 5: Celery monitoring (worker + beat, Redis-shared requests, worker→bot events)
 - [x] After Phase 5: reply language persisted per user + `/lang`. A booked request leaves
   monitoring, and same-service siblings become `superseded`. `/status` shows recent bookings.
-- [ ] Phase 6: browser-use adapter. Code and offline tests are done. The first LIVE run (about
-  6–9 Gemini calls, capped at 15 steps / 18 calls) is waiting for the owner's OK.
+- [ ] Phase 6: browser-use adapter (0.13.14, allowlist). The code and offline tests are done.
+  The first live run did not book (see above). Fixed; a re-run is waiting for the owner's OK.
 - [ ] Phase 7: DB persistence, idempotency, audit log
 - [ ] Phase 8: full Dockerization
 
