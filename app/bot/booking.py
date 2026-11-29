@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
 
+from app.adapters.base import LLMBudgetExceeded
 from app.adapters.registry import AdapterRegistry
 from app.agent.catalog import SITES
 from app.agent.conversation import ConversationStore
@@ -217,6 +218,8 @@ class BookingCoordinator:
                 await self.notifier.send(chat_id, t(s.lang, "delete_failed"))
         try:
             step = await s.provider.submit(s.ctx, value)
+        except LLMBudgetExceeded:
+            step = LoginStep("failed", error="llm_budget")
         except Exception:
             log.exception("login step failed for user %s", user_id)  # no value in the log
             step = LoginStep("failed", error="error")
@@ -370,7 +373,8 @@ class BookingCoordinator:
             log.warning(
                 "request %s ended with status=%s error=%s", req.id, status, state.get("error")
             )
-            await self._fail(req, chat_id, lang)
+            key = "llm_budget_reached" if state.get("error") == "llm_budget" else "failed"
+            await self._fail(req, chat_id, lang, key)
 
     async def _offer_slot(self, req: BookingRequest, chat_id: int, lang: str, slot: dict) -> None:
         when = fmt_slot(datetime.fromisoformat(slot["start"]), lang)
@@ -386,11 +390,13 @@ class BookingCoordinator:
             ],
         )
 
-    async def _fail(self, req: BookingRequest, chat_id: int, lang: str) -> None:
+    async def _fail(
+        self, req: BookingRequest, chat_id: int, lang: str, key: str = "failed"
+    ) -> None:
         self.requests.update(req.id, status="failed")
         self.logins.pop(req.user_id, None)
         await self.registry.close(req.task_id)
-        await self.notifier.send(chat_id, t(lang, "failed"))
+        await self.notifier.send(chat_id, t(lang, key))
 
     # ------------------------------------------------------------------ login
 
@@ -440,7 +446,8 @@ class BookingCoordinator:
 
         self.logins.pop(user_id, None)
         if step.kind == "failed":
-            await self.notifier.send(s.chat_id, t(lang, "login_failed"))
+            key = "llm_budget_reached" if step.error == "llm_budget" else "login_failed"
+            await self.notifier.send(s.chat_id, t(lang, key))
             await self.runner.resume(req.task_id, "cancel", expect="login_required")
             self.requests.update(req.id, status="failed")
             await self.registry.close(req.task_id)

@@ -91,6 +91,39 @@
 - `BookingRequest.from_json` ignores unknown fields (mixed versions don't crash), but after
   changing the model still restart the bot AND the worker.
 
+## browser-use adapter (Phase 6)
+- `app/adapters/browser_use_adapter.py` targets browser-use **1.x**, which is NOT the 0.x API.
+  - The model writes Python cells that drive the page through CDP helpers. That code runs on
+    this machine and is not a sandbox. This is acceptable for mock_site only. Sandbox it before
+    any real site.
+  - The default `Browser()` is a *cloud* browser and the default LLM is `bu-4.0`. We always
+    pass `cdp_url` and `ChatGoogle`.
+- Hybrid design. We launch our own Chromium with Playwright: a persistent context in a temp dir,
+  started with `--remote-debugging-port=0`. Cookies come from the encrypted `storage_state` and
+  are exported back when we finish. browser-use attaches with `Browser(cdp_url=…,
+  keep_alive=True, allowed_domains=…)`.
+  - Deterministic code (no LLM) handles: CAPTCHA detection and screenshots
+    (`CAPTCHA_SELECTORS`), "no cookies, so not logged in", and the logged-in state after
+    login/OTP.
+  - The payment stop is cached per slot, because the graph re-runs `book` on resume.
+- Secrets (username, password, OTP, full name) go only through `sensitive_data` and
+  `type_secret`. Task texts never contain them, and a test asserts the model never sees them.
+- Budget: one `LLMBudget` per adapter, which means one per booking run (task id).
+  - Each task gets min(`BROWSER_USE_TASK_MAX_STEPS`, what is left). One request is kept in
+    reserve for the delivery repair.
+  - When the budget is used up, `LLMBudgetExceeded` is raised. The graph returns
+    `failed/llm_budget` (never monitoring) and the chat sends `llm_budget_reached`.
+  - The run also sets `judge=False`, `use_vision=False` and `reasoning="low"`. Telemetry and
+    update checks are turned off through env.
+- Selection: `AdapterRegistry(mode_for=…)` in the bot uses `/mode` (`UserPrefs.adapter_mode`)
+  first, then `ADAPTER_MODE` (default `playwright`). The worker has no `mode_for`, so it is
+  always Playwright and monitoring costs no LLM calls.
+- Tests:
+  - Offline, `tests/test_browser_use.py` drives the REAL browser-use agent against mock_site
+    with a scripted pydantic-ai `FunctionModel`. It makes zero LLM calls and covers the CDP
+    attach, `type_secret`, the domain guard, payment and booking.
+  - Live, `tests/test_browser_use_live.py` needs `RUN_LIVE=1` AND `RUN_BROWSER_USE_LIVE=1`.
+
 ## Conventions
 - Python 3.12 via uv. Use `uv add` and `uv sync`; never pip.
 - Async everywhere (aiogram, SQLAlchemy async, Playwright async).
@@ -127,7 +160,10 @@
   - In-memory stores (requests, ledger, checkpointer, conversations) move to Postgres in
     Phase 7.
 - [x] Phase 5: Celery monitoring (worker + beat, Redis-shared requests, worker→bot events)
-- [ ] Phase 6: browser-use adapter
+- [x] After Phase 5: reply language persisted per user + `/lang`. A booked request leaves
+  monitoring, and same-service siblings become `superseded`. `/status` shows recent bookings.
+- [ ] Phase 6: browser-use adapter. Code and offline tests are done. The first LIVE run (about
+  6–9 Gemini calls, capped at 15 steps / 18 calls) is waiting for the owner's OK.
 - [ ] Phase 7: DB persistence, idempotency, audit log
 - [ ] Phase 8: full Dockerization
 

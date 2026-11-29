@@ -94,10 +94,25 @@ curl.exe -H "X-Admin-Token: $env:ADMIN_TOKEN" http://localhost:8001/admin/bookin
 Logging in with a password in chat is for **testing only** and is enforced to work only with
 `mock_site`. Real sites will use `InteractiveLoginProvider`, where the user logs in themselves.
 
+### Browsing mode: Playwright or browser-use
+
+- **Playwright** (default) drives `mock_site` with fixed selectors and makes no LLM calls.
+- **browser-use** is an LLM-driven agent (Gemini) for sites without a dedicated adapter. Use it
+  only when forced: set `ADAPTER_MODE=browser_use`, or send `/mode` in the bot (per user).
+- Each booking run is capped by `BROWSER_USE_MAX_STEPS` (15) and `BROWSER_USE_MAX_LLM_CALLS`
+  (18), plus `BROWSER_USE_TASK_MAX_STEPS` (6) per task. When a cap is reached, the run stops,
+  nothing is booked, and the user is told.
+- Calls and tokens are logged per task and per run (`browser-use run finished: …`).
+- The monitoring worker always uses Playwright, so periodic checks cost no LLM calls.
+- Passwords, OTPs and names reach the browser through browser-use `sensitive_data`. The model
+  only sees placeholders.
+
 ## Quality
 
 ```powershell
 uv run ruff check . ; uv run ruff format --check .
 uv run pytest                    # offline tests
 $env:RUN_LIVE=1; uv run pytest -m live   # hits real Telegram / Gemini
+# live browser-use run (spends ~6-9 Gemini calls, capped): also needs RUN_BROWSER_USE_LIVE=1
+$env:RUN_LIVE=1; $env:RUN_BROWSER_USE_LIVE=1; uv run pytest -s tests/test_browser_use_live.py
 ```

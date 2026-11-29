@@ -9,6 +9,8 @@ Nodes re-run from the top when resumed, so each one is safe to repeat:
 - ensure_session only re-checks the session (login itself happens OUTSIDE the graph, via a
   CredentialProvider, so passwords never enter graph state or the checkpointer).
 - book checks the idempotency ledger first and stops for payment BEFORE submitting the form.
+LLM-driven adapters (browser-use) may raise LLMBudgetExceeded in any adapter call: the run stops
+with status "failed", error "llm_budget", and the chat tells the user.
 """
 
 import logging
@@ -21,6 +23,7 @@ from langgraph.types import interrupt
 
 from app.adapters.base import (
     AdapterError,
+    LLMBudgetExceeded,
     PaymentConfirmationRequired,
     SessionExpired,
     SlotInfo,
@@ -81,6 +84,11 @@ def matches(slot: SlotInfo, i: BookingIntent) -> bool:
     return True
 
 
+def budget_failure(e: LLMBudgetExceeded) -> dict[str, Any]:
+    log.warning("stopping booking run: LLM budget reached (%s)", e)
+    return {"status": "failed", "error": "llm_budget"}
+
+
 def build_graph(deps: GraphDeps) -> StateGraph:
     def intent_of(s: BookingState) -> BookingIntent:
         return BookingIntent.model_validate(s["intent"])
@@ -108,10 +116,13 @@ def build_graph(deps: GraphDeps) -> StateGraph:
 
     async def ensure_session(s: BookingState) -> dict[str, Any]:
         adapter = await adapter_of(s)
-        while not await adapter.check_session():
-            answer = interrupt({"type": "login_required", "site": intent_of(s).site})
-            if answer != "session_ready":
-                return {"status": "cancelled", "error": "login_cancelled"}
+        try:
+            while not await adapter.check_session():
+                answer = interrupt({"type": "login_required", "site": intent_of(s).site})
+                if answer != "session_ready":
+                    return {"status": "cancelled", "error": "login_cancelled"}
+        except LLMBudgetExceeded as e:
+            return budget_failure(e)
         return {"status": "searching"}
 
     async def search_slots(s: BookingState) -> dict[str, Any]:
@@ -121,6 +132,8 @@ def build_graph(deps: GraphDeps) -> StateGraph:
             found = await adapter.list_slots(i.service)
         except SessionExpired:
             return {"status": "session_expired", "session_retries": s.get("session_retries", 0) + 1}
+        except LLMBudgetExceeded as e:
+            return budget_failure(e)
         excluded = set(s.get("excluded", []))
         slots = [slot_to_dict(x) for x in found if x.id not in excluded and matches(x, i)]
         return {"slots": slots, "status": "searching"}
@@ -171,6 +184,9 @@ def build_graph(deps: GraphDeps) -> StateGraph:
         except SessionExpired:
             deps.ledger.release(key)
             return {"status": "session_expired", "session_retries": s.get("session_retries", 0) + 1}
+        except LLMBudgetExceeded as e:
+            deps.ledger.release(key)
+            return budget_failure(e)
         except AdapterError as e:
             deps.ledger.release(key)
             return {"status": "failed", "error": str(e)}
@@ -205,9 +221,11 @@ def build_graph(deps: GraphDeps) -> StateGraph:
         return "notify" if s.get("status") == "failed" else "ensure_session"
 
     def after_session(s: BookingState) -> str:
-        return "notify" if s.get("status") == "cancelled" else "search_slots"
+        return "notify" if s.get("status") in ("cancelled", "failed") else "search_slots"
 
     def after_search(s: BookingState) -> str:
+        if s.get("status") == "failed":
+            return "notify"
         if s.get("status") == "session_expired":
             return (
                 "ensure_session" if s.get("session_retries", 0) <= MAX_SESSION_RETRIES else "notify"

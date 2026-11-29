@@ -19,6 +19,7 @@ from app.agent.prefs import resolve_language
 from app.bot.booking import BookingCoordinator
 from app.bot.dialogue import respond
 from app.bot.texts import services_list, t
+from app.core.config import get_settings
 
 LANG_KEYBOARD = InlineKeyboardMarkup(
     inline_keyboard=[
@@ -104,6 +105,67 @@ async def cmd_lang(message: Message, coordinator: BookingCoordinator) -> None:
     else:
         lang = user_lang(message, coordinator)
         await message.answer(t(lang, "lang_choose"), reply_markup=LANG_KEYBOARD)
+
+
+MODES = ("playwright", "browser_use")
+
+
+def mode_label(coordinator: BookingCoordinator, uid: int, lang: str) -> str:
+    chosen = coordinator.prefs.get(uid).adapter_mode
+    if chosen in MODES:
+        return t(lang, f"mode_{chosen}")
+    return t(lang, "mode_default", mode=t(lang, f"mode_{get_settings().adapter_mode}"))
+
+
+def mode_keyboard(lang: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=t(lang, f"mode_{m}"), callback_data=f"mode:{m}")]
+            for m in MODES
+        ]
+        + [
+            [
+                InlineKeyboardButton(
+                    text=t(
+                        lang, "mode_default", mode=t(lang, f"mode_{get_settings().adapter_mode}")
+                    ),
+                    callback_data="mode:default",
+                )
+            ]
+        ]
+    )
+
+
+def set_mode(coordinator: BookingCoordinator, uid: int, choice: str, lang: str) -> str:
+    coordinator.prefs.set_adapter_mode(uid, choice if choice in MODES else None)
+    return t(lang, "mode_set", mode=mode_label(coordinator, uid, lang))
+
+
+@router.message(Command("mode"))
+async def cmd_mode(message: Message, coordinator: BookingCoordinator) -> None:
+    """Choose the site adapter: Playwright (default, no LLM) or browser-use (LLM, capped)."""
+    uid, lang = message.from_user.id, user_lang(message, coordinator)
+    arg = (message.text or "").split(maxsplit=1)[1:]
+    choice = arg[0].strip().lower().replace("-", "_") if arg else ""
+    if choice in (*MODES, "default"):
+        await message.answer(set_mode(coordinator, uid, choice, lang))
+    else:
+        await message.answer(
+            t(lang, "mode_choose", current=mode_label(coordinator, uid, lang)),
+            reply_markup=mode_keyboard(lang),
+        )
+
+
+@router.callback_query(F.data.startswith("mode:"))
+async def on_mode_button(cb: CallbackQuery, bot: Bot, coordinator: BookingCoordinator) -> None:
+    lang = user_lang(cb, coordinator)
+    text = set_mode(coordinator, cb.from_user.id, cb.data.split(":", 1)[1], lang)
+    await cb.answer()
+    if cb.message:
+        with contextlib.suppress(Exception):
+            await bot.edit_message_text(
+                text, chat_id=cb.message.chat.id, message_id=cb.message.message_id
+            )
 
 
 @router.callback_query(F.data.startswith("lang:"))

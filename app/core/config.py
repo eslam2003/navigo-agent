@@ -60,6 +60,17 @@ class Settings(BaseSettings):
     # Browser
     browser_headless: bool = True
 
+    # Adapter selection: Playwright is the default for sites that have a deterministic adapter;
+    # browser-use only when forced (ADAPTER_MODE=browser_use, or per user with /mode).
+    # The monitoring worker always uses the deterministic adapter (no LLM calls per check).
+    adapter_mode: Literal["playwright", "browser_use"] = "playwright"
+    # browser-use (Phase 6). Gemini free tier: cheapest working model, hard caps per booking run.
+    browser_use_model: str = "gemini-3.5-flash-lite"
+    browser_use_max_steps: int = 15  # agent steps per booking run (all tasks together)
+    browser_use_max_llm_calls: int = 18  # model requests per run (steps + delivery repairs)
+    browser_use_task_max_steps: int = 6  # per single task (login / list slots / book)
+    browser_use_task_timeout_seconds: float = 180.0
+
 
 @lru_cache
 def get_settings() -> Settings:

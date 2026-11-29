@@ -59,6 +59,10 @@ class SlotUnavailable(AdapterError):
     pass
 
 
+class LLMBudgetExceeded(AdapterError):
+    """A browser-use run hit its step / LLM-call cap; the flow stops and tells the user."""
+
+
 class PaymentConfirmationRequired(AdapterError):
     """Structured fee info only; raw site text must never reach the user."""
 

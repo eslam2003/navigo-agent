@@ -31,24 +31,28 @@ log = logging.getLogger(__name__)
 
 COMMANDS = {
     "ar": [("help", "إزاي تستخدم NaviGo"), ("status", "طلباتي"), ("cancel", "إلغاء الطلبات"),
-           ("reset", "نبدأ من الأول"), ("lang", "اللغة")],
+           ("reset", "نبدأ من الأول"), ("lang", "اللغة"), ("mode", "طريقة التصفح")],
     "en": [("help", "How to use NaviGo"), ("status", "My requests"), ("cancel", "Cancel requests"),
-           ("reset", "Start over"), ("lang", "Language")],
+           ("reset", "Start over"), ("lang", "Language"), ("mode", "Browsing mode")],
 }  # fmt: skip
 
 
 def build_coordinator(bot: Bot) -> BookingCoordinator:
     s = get_settings()
-    registry = AdapterRegistry(SessionStore())
-    runner = BookingRunner(GraphDeps(registry, BookingLedger()))
     r = redis.Redis.from_url(s.redis_url, decode_responses=True)
+    prefs = RedisPrefsStore(r)
+    # /mode (per user) > ADAPTER_MODE (default "playwright")
+    registry = AdapterRegistry(
+        SessionStore(), mode_for=lambda uid: prefs.get(uid).adapter_mode or s.adapter_mode
+    )
+    runner = BookingRunner(GraphDeps(registry, BookingLedger()))
     return BookingCoordinator(
         runner,
         registry,
         RedisRequestStore(r),
         ConversationStore(),
         TelegramNotifier(bot),
-        prefs=RedisPrefsStore(r),
+        prefs=prefs,
     )
 
 

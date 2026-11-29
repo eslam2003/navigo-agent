@@ -21,6 +21,15 @@ T = {
         "lang_choose": "تحب أكلّمك بأنهي لغة؟",
         "lang_set": "تمام، هكلّمك بالعربي من هنا ورايح 👌",
         "lang_auto": "تمام، هرد عليك باللغة اللي بتكتب بيها 👌",
+        "mode_choose": "أشتغل على الموقع بأنهي طريقة؟\nدلوقتي: {current}",
+        "mode_set": "تمام، هشتغل بطريقة: {mode}",
+        "mode_playwright": "العادية (Playwright، من غير ذكاء اصطناعي)",
+        "mode_browser_use": "الذكية (browser-use، بتستهلك طلبات ذكاء اصطناعي)",
+        "mode_default": "الافتراضية: {mode}",
+        "llm_budget_reached": (
+            "⚠️ وقفت المحاولة دي عشان وصلت للحد الأقصى من خطوات الذكاء الاصطناعي المسموح بيها "
+            "للطلب الواحد. ما اتحجزش حاجة.\nجرّب تاني بعدين، أو ارجع للطريقة العادية بـ /mode."
+        ),
         "processing": "جاري المعالجة… ⏳",
         "ask_service": "تمام 👌 بس قولّي الأول عايز تحجز في أنهي خدمة؟\n{services}",
         "ask_date": "حلو، {service}. تحب ميعاد في يوم معيّن، ولا أقرب ميعاد متاح وخلاص؟",
@@ -125,6 +134,15 @@ T = {
         "lang_choose": "Which language should I use?",
         "lang_set": "OK, I'll talk to you in English from now on 👌",
         "lang_auto": "OK, I'll reply in whatever language you write in 👌",
+        "mode_choose": "How should I work on the site?\nNow: {current}",
+        "mode_set": "OK, I'll use: {mode}",
+        "mode_playwright": "standard (Playwright, no AI)",
+        "mode_browser_use": "smart (browser-use, uses AI calls)",
+        "mode_default": "default: {mode}",
+        "llm_budget_reached": (
+            "⚠️ I stopped this attempt because it reached the maximum number of AI steps allowed "
+            "per request. Nothing was booked.\nTry again later, or switch back with /mode."
+        ),
         "processing": "Processing… ⏳",
         "ask_service": "Sure 👌 Which service do you want to book?\n{services}",
         "ask_date": "Got it, {service}. Any specific day, or just the nearest available slot?",
