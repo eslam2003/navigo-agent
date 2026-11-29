@@ -32,6 +32,13 @@
   - Role setup lives in `docker/postgres/init/10-app-role.sh` and is idempotent. Re-run it
     after rotating a password with
     `MSYS_NO_PATHCONV=1 docker compose exec -T postgres sh /docker-entrypoint-initdb.d/10-app-role.sh`.
+- The pre-commit hook runs `check_secrets.py` (exact `.env` values) and gitleaks (`.tools/bin`, install
+  with `scripts/install_gitleaks.py`, pinned SHA-256). History check: `check_secrets.py --history`.
+- Encryption keys: a ring `ENCRYPTION_KEYS=new,old` or `ENCRYPTION_KEYS_FILE` (MultiFernet).
+  `python -m app.core.crypto status|rotate`.
+- Production refuses to start while a configured secret matches `security/leaked_fingerprints.json`
+  (`app.core.startup`). Incident 2026-11-28 is OPEN (owner's decision: rotate at the end of the
+  project); in dev it only logs a warning.
 - The threat model, incident runbooks and incident log are in `SECURITY.md`. Keep its
   `[done]/[planned]/[residual]` tags current.
 
@@ -197,7 +204,8 @@
   passwords, Redis requirepass, least-privilege DB role, hardened FastAPI) are done.
   Part 2 (bot access: allowlist + /approve /revoke /users, rate limit, max active requests,
   input validation, `app/bot/access.py`) is done. Its code waits for the owner to set
-  `ADMIN_USER_IDS` in `.env` before the bot restarts. Next: 1, 3, 4, 6, 7.
+  `ADMIN_USER_IDS` in `.env` (done; owner verified the ID). Part 1 (gitleaks hook + history scan,
+  key ring) is done. Next: 3, 4, 6, 7.
 - [ ] Phase 7: DB persistence, idempotency, audit log
 - [ ] Phase 8: full Dockerization
 

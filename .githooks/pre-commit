@@ -1,2 +1,11 @@
 #!/bin/sh
-exec uv run --quiet python scripts/check_secrets.py
+# 1) exact .env secret values in staged files, 2) gitleaks rules on the staged diff.
+set -e
+PY=.venv/Scripts/python.exe; [ -x "$PY" ] || PY=.venv/bin/python
+"$PY" scripts/check_secrets.py
+GL=.tools/bin/gitleaks.exe; [ -x "$GL" ] || GL=$(command -v gitleaks || true)
+if [ -z "$GL" ]; then
+  echo "gitleaks missing: run 'uv run python scripts/install_gitleaks.py'" >&2
+  exit 1
+fi
+exec "$GL" git --pre-commit --staged --redact --no-banner .

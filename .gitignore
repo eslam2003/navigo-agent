@@ -17,3 +17,4 @@ storage_states/
 *.log
 celerybeat-schedule*
 .run/
+.tools/

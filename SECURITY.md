@@ -57,9 +57,9 @@ layer has to limit the damage.
 ### T3: Leaked secrets
 | Threat | Mitigation |
 |---|---|
-| Secret committed to git | **[done]** pre-commit `scripts/check_secrets.py` (checks `.env` values). **[planned P1]** gitleaks in the hook, plus a full-history scan (results reported to the owner). |
+| Secret committed to git | **[done P1]** the pre-commit hook (`.githooks/pre-commit`, enabled with `git config core.hooksPath .githooks`) runs `scripts/check_secrets.py` (the exact `.env` secret values, including the DB/Redis passwords and every key of the ring) and **gitleaks 8.30.1** (`gitleaks git --pre-commit --staged --redact`, a pinned SHA-256 build from `scripts/install_gitleaks.py`); verified that a staged fake token is blocked. **History scan 2026-11-29:** gitleaks over all 21 commits found no leaks, and `check_secrets.py --history` found none of the 7 current secret values in any commit. |
 | Secret in logs | **[done]** redaction filter (Telegram token, Google keys, bearer); httpx set to WARNING. **[planned P6]** also redact OTPs, passwords, session cookies, `storage_state`, `ADMIN_TOKEN`; a test checks every pattern. The mock site currently logs the demo OTP by design (dev only); production never logs it. |
-| `ENCRYPTION_KEY` leaks, so every session can be decrypted | **[planned P1]** a dedicated key (not reused for anything else), and `MultiFernet` rotation (`ENCRYPTION_KEYS=new,old`, plus a re-encrypt command). |
+| `ENCRYPTION_KEY` leaks, so every session can be decrypted | **[done P1]** the key is used only for data at rest. Key ring `ENCRYPTION_KEYS=new,old` (MultiFernet: encrypt with the first, decrypt with any) or `ENCRYPTION_KEYS_FILE` (one key per line, kept outside `.env`, e.g. a Docker secret); `ENCRYPTION_KEY` is the fallback. `python -m app.core.crypto status` (files per key) and `... rotate` (atomic re-encrypt). The production leak check covers every key in the ring. |
 | Secrets pasted in chat with the agent | **[done]** policy: never print, echo or ask for secrets (CLAUDE.md). |
 
 ### T4: Compromised dependencies
@@ -194,11 +194,11 @@ Impact: anyone holding a copy of `storage_states/` can decrypt every site sessio
 | Step | Who | Action |
 |---|---|---|
 | 1 | Owner | Stop the bot and the worker. |
-| 2 | Owner | Generate a new key in their own terminal (`uv run python scripts/gen_secret.py ENCRYPTION_KEYS --fernet --prepend`, P1: it writes `ENCRYPTION_KEYS=<new>,<old>` into `.env` and prints nothing). |
-| 3 | Owner | Re-encrypt: `uv run python -m app.core.crypto rotate` (P1) re-encrypts every file with the new key. |
+| 2 | Owner | Generate a new key in their own terminal (`uv run python scripts/gen_secret.py ENCRYPTION_KEYS --fernet --prepend`: it writes `ENCRYPTION_KEYS=<new>,<old>` into `.env` and prints nothing). |
+| 3 | Owner | Re-encrypt: `uv run python -m app.core.crypto rotate` re-encrypts every file with the new key; `... status` must then show only `key#0`. |
 | 4 | Owner | **Invalidate all sessions**: the leaked key may already have decrypted copies, so re-encryption is not enough. Delete `storage_states/*` (`/deletemydata`-style wipe for all users), and on each site log the sessions out (for mock_site: `POST /admin/expire-sessions`). Users log in again. |
 | 5 | Owner | Remove the old key: `ENCRYPTION_KEYS=<new>`. Restart. |
-| 6 | Owner | Verify: decrypting any file with only the old key fails (`app.core.crypto verify-old-key-rejected`, P1), and a new booking run asks for a login. |
+| 6 | Owner | Verify: with `ENCRYPTION_KEYS=<old>` only, `python -m app.core.crypto status` reports `undecryptable` for every file (then restore the new key), and a new booking run asks for a login. |
 
 ### 7.4 Leaked Postgres / Redis password
 | Step | Who | Action |

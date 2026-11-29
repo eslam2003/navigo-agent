@@ -14,7 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.core.config import get_settings
-from app.core.startup import CHECKED, LEAKS_FILE, fingerprint, load_leaks
+from app.core.startup import CHECKED, LEAKS_FILE, _values, fingerprint, load_leaks
 
 
 def main(argv: list[str]) -> int:
@@ -29,10 +29,11 @@ def main(argv: list[str]) -> int:
         incident = {"date": date, "fingerprints": {}}
         leaks["incidents"].append(incident)
     for name in names:
-        fp = fingerprint(getattr(s, name).get_secret_value())
         prints = incident["fingerprints"].setdefault(name, [])
-        if fp not in prints:
-            prints.append(fp)
+        for value in _values(s, name):
+            fp = fingerprint(value)
+            if fp not in prints:
+                prints.append(fp)
         print(f"{name}: recorded for incident {date}")
     LEAKS_FILE.parent.mkdir(exist_ok=True)
     LEAKS_FILE.write_text(json.dumps(leaks, indent=2) + "\n", encoding="utf-8")

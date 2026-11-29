@@ -1,13 +1,18 @@
-"""Pre-commit guard: fail if any secret value from .env appears in staged files.
+"""Guard against committing secrets: any secret VALUE from .env in staged files (pre-commit) or
+anywhere in the git history (--history). Values are never printed.
 
-Install: git config core.hooksPath .githooks
+Install the hook: git config core.hooksPath .githooks   (the hook also runs gitleaks)
+Full history:     uv run python scripts/check_secrets.py --history
 """
 
 import subprocess
 import sys
 from pathlib import Path
 
-SECRET_KEYS = {"TELEGRAM_BOT_TOKEN", "GEMINI_API_KEY", "ENCRYPTION_KEY", "ADMIN_TOKEN"}
+SECRET_KEYS = {
+    "TELEGRAM_BOT_TOKEN", "GEMINI_API_KEY", "ENCRYPTION_KEY", "ENCRYPTION_KEYS", "ADMIN_TOKEN",
+    "POSTGRES_PASSWORD", "POSTGRES_APP_PASSWORD", "REDIS_PASSWORD",
+}  # fmt: skip
 
 
 def load_secrets(env_file: Path) -> list[str]:
@@ -19,15 +24,36 @@ def load_secrets(env_file: Path) -> list[str]:
             continue
         k, v = line.split("=", 1)
         v = v.split("#", 1)[0].strip().strip("'\"")
-        if k.strip() in SECRET_KEYS and len(v) >= 12:
-            values.append(v)
+        if k.strip() in SECRET_KEYS:
+            # key rings (ENCRYPTION_KEYS=new,old): every key is a secret on its own
+            values += [part.strip() for part in v.split(",") if len(part.strip()) >= 12]
     return values
+
+
+def scan_history(secrets: list[str]) -> list[str]:
+    """Commits (short hashes) whose patch contains a secret value, across all refs."""
+    log = subprocess.run(
+        ["git", "log", "--all", "-p", "--no-color", "--format=@@COMMIT %h"],
+        capture_output=True,
+        check=True,
+    ).stdout.decode("utf-8", errors="ignore")
+    hits = []
+    for chunk in log.split("@@COMMIT ")[1:]:
+        commit = chunk.split("\n", 1)[0].strip()
+        if any(s in chunk for s in secrets):
+            hits.append(commit)
+    return hits
 
 
 def main() -> int:
     secrets = load_secrets(Path(".env"))
     if not secrets:
         return 0
+    if "--history" in sys.argv:
+        hits = scan_history(secrets)
+        print(f"history: {len(secrets)} secret values checked, "
+              f"{'FOUND in commits: ' + ', '.join(hits) if hits else 'none found'}")  # fmt: skip
+        return 1 if hits else 0
     staged = subprocess.run(
         ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR"],
         capture_output=True,

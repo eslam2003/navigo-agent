@@ -38,7 +38,24 @@ class Settings(BaseSettings):
     redis_url: SecretStr = SecretStr("redis://localhost:6379/0")
 
     # Security
-    encryption_key: SecretStr
+    # Used ONLY for data at rest. Key ring for rotation: ENCRYPTION_KEYS (comma-separated, newest
+    # first) or a file (ENCRYPTION_KEYS_FILE, one key per line, outside .env). ENCRYPTION_KEY is
+    # the fallback.
+    encryption_key: SecretStr | None = None
+    encryption_keys: SecretStr | None = None
+    encryption_keys_file: str | None = None
+
+    def encryption_key_ring(self) -> list[str]:
+        """Keys newest first. Never log the result."""
+        if self.encryption_keys_file:
+            from pathlib import Path
+
+            text = Path(self.encryption_keys_file).read_text(encoding="utf-8")
+            return [k.strip() for k in text.splitlines() if k.strip()]
+        if self.encryption_keys is not None:
+            return [k.strip() for k in self.encryption_keys.get_secret_value().split(",") if k]
+        return [self.encryption_key.get_secret_value()] if self.encryption_key else []
+
     storage_states_dir: str = "storage_states"
 
     # Environment: "local" unlocks the mock-site admin API and short monitoring intervals.

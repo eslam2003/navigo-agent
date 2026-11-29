@@ -23,6 +23,13 @@ def fingerprint(value: str) -> str:
     return hashlib.sha256(b"navigo-leak-v1:" + value.encode()).hexdigest()[:16]
 
 
+def _values(settings: Settings, name: str) -> list[str]:
+    if name == "encryption_key":  # every key of the ring counts
+        return settings.encryption_key_ring()
+    secret = getattr(settings, name, None)
+    return [secret.get_secret_value()] if secret is not None else []
+
+
 def load_leaks(path: Path | None = None) -> dict:
     path = path or LEAKS_FILE  # resolved at call time
     if not path.exists():
@@ -36,11 +43,10 @@ def leaked_settings(settings: Settings, leaks: dict) -> list[tuple[str, str]]:
     for incident in leaks.get("incidents", []):
         prints = incident.get("fingerprints", {})
         for name in CHECKED:
-            secret = getattr(settings, name, None)
-            if secret is None:
-                continue
-            if fingerprint(secret.get_secret_value()) in prints.get(name, []):
-                hits.append((name, incident.get("date", "?")))
+            for value in _values(settings, name):
+                if fingerprint(value) in prints.get(name, []):
+                    hits.append((name, incident.get("date", "?")))
+                    break
     return hits
 
 
