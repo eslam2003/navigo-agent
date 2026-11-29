@@ -22,7 +22,7 @@ SCAN_LOCK = "navigo:lock:monitor-scan"
 
 @lru_cache
 def redis_client() -> redis.Redis:
-    return redis.Redis.from_url(get_settings().redis_url, decode_responses=True)
+    return redis.Redis.from_url(get_settings().redis_url.get_secret_value(), decode_responses=True)
 
 
 def build_monitor() -> MonitorService:

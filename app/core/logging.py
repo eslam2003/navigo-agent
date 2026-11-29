@@ -10,6 +10,8 @@ _PATTERNS = [
     re.compile(r"AQ\.[0-9A-Za-z_-]{30,}"),
     re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._-]{16,}"),
     re.compile(r"(?i)(x-goog-api-key['\"]?\s*[:=]\s*['\"]?)[^'\"\s,}]+"),
+    # credentials inside connection URLs: redis://:pw@host, postgresql://user:pw@host
+    re.compile(r"([a-z][a-z0-9+.-]*://[^:/@\s]*:)[^@\s]+(?=@)"),
 ]
 
 

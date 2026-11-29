@@ -72,9 +72,9 @@ layer has to limit the damage.
 ### T5: Network attackers
 | Threat | Mitigation |
 |---|---|
-| Postgres/Redis exposed on `0.0.0.0` with a weak or no password (**this is the case today**) | **[planned P5]** bind to `127.0.0.1` only; strong random passwords; Redis `requirepass`; a least-privilege DB user (app role ≠ owner). |
+| Postgres/Redis exposed on `0.0.0.0` with a weak or no password (the state before 2026-11-29) | **[done P5]** published on `127.0.0.1` only; 256-bit random passwords from `scripts/gen_secret.py` (never printed); Redis `requirepass` (from a config file, not argv) and the healthcheck uses `REDISCLI_AUTH`; Postgres scram-sha-256; app role `navigo_app` = DML only (no CREATE; verified: CREATE TABLE denied), the owner role only for migrations (`DATABASE_ADMIN_URL`); the old `booking/booking` is rejected; `no-new-privileges` on both. URLs are `SecretStr`, and log redaction masks `scheme://user:***@`. **[residual]** container env vars are visible to anyone with Docker access (= root-equivalent on the host). |
 | mock_site admin API abused | **[done]** exists only with `APP_ENV=local` plus `X-Admin-Token`; returns 404 otherwise. |
-| FastAPI (not built yet) | **[planned P5]** security headers, strict CORS, request-size limits, no debug or docs in production, bound to 127.0.0.1 behind HTTPS. |
+| FastAPI (`app/api`, healthz only so far) | **[done P5]** security headers (nosniff, DENY, CSP `default-src 'none'`, no-referrer, HSTS outside local, no `server` header), CORS closed unless `API_CORS_ORIGINS`, body limit `API_MAX_BODY_BYTES` (64 KB, also for chunked bodies) → 413, `debug=False`, no docs/openapi outside local. Run on 127.0.0.1 behind HTTPS. |
 
 ### T6: LLM mistakes
 | Threat | Mitigation |

@@ -26,3 +26,21 @@ def test_logging_filter_redacts():
     )
     RedactingFilter().filter(rec)
     assert "aaaa" not in rec.getMessage()
+
+
+def test_redact_credentials_in_connection_urls():
+    out = redact(
+        "broker redis://:S3cretRedisPw_xx@localhost:6379/0 "
+        "db postgresql+asyncpg://navigo_app:S3cretPgPw_yy@localhost:5432/booking "
+        "plain http://localhost:8001/login"
+    )
+    assert "S3cretRedisPw" not in out and "S3cretPgPw" not in out
+    assert "redis://:***@localhost" in out and "navigo_app:***@localhost" in out
+    assert "http://localhost:8001/login" in out  # URLs without credentials untouched
+
+
+def test_settings_urls_are_secret():
+    from app.core.config import Settings
+
+    s = Settings(redis_url="redis://:pw123456@localhost:6379/0")
+    assert "pw123456" not in repr(s) and "pw123456" not in str(s.redis_url)

@@ -18,10 +18,12 @@ free, it keeps checking within rate limits.
 ## Setup
 
 ```powershell
-cp .env.example .env            # then fill in the values
+cp .env.example .env            # then fill in the values (tokens/keys yourself)
 uv sync                         # creates .venv and installs everything
 uv run playwright install chromium   # on Linux: --with-deps
-docker compose up -d postgres redis
+# DB/Redis passwords: generated straight into .env, only names are printed
+uv run python scripts/gen_secret.py POSTGRES_PASSWORD POSTGRES_APP_PASSWORD REDIS_PASSWORD --compose-urls
+docker compose up -d postgres redis   # bound to 127.0.0.1, Redis requires a password
 docker compose ps               # both should be "healthy"
 ```
 

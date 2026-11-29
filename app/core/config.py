@@ -31,8 +31,11 @@ class Settings(BaseSettings):
     llm_max_retries: int = 2  # per model
 
     # Infra
-    database_url: str = "postgresql+asyncpg://booking:booking@localhost:5432/booking"
-    redis_url: str = "redis://localhost:6379/0"
+    # URLs carry passwords -> SecretStr. Generate them with scripts/gen_secret.py --compose-urls.
+    # DATABASE_URL = least-privilege app role (DML only); DATABASE_ADMIN_URL = owner (migrations).
+    database_url: SecretStr = SecretStr("postgresql+asyncpg://navigo_app@localhost:5432/booking")
+    database_admin_url: SecretStr | None = None
+    redis_url: SecretStr = SecretStr("redis://localhost:6379/0")
 
     # Security
     encryption_key: SecretStr
@@ -56,6 +59,10 @@ class Settings(BaseSettings):
     # Mock site (the only site allowed until the owner approves others)
     mock_site_url: str = "http://localhost:8001"
     allowed_site_hosts: list[str] = ["localhost", "127.0.0.1", "mock_site"]
+
+    # Internal API (app/api): closed CORS by default, small request bodies.
+    api_cors_origins: list[str] = []
+    api_max_body_bytes: int = 64 * 1024
 
     # Browser
     browser_headless: bool = True

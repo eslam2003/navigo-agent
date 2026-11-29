@@ -22,6 +22,18 @@
 - Tests use fake values (see `tests/conftest.py`). Never paste real tokens into tests or docs.
 - Pre-commit hook `scripts/check_secrets.py` blocks commits that contain `.env` secret values.
   Enable it with `git config core.hooksPath .githooks`.
+- Never ask the owner to paste a secret, and never echo one. Generate secrets with
+  `scripts/gen_secret.py`: it writes into `.env` and prints only the names. Use
+  `scripts/check_revoked.py` to verify a rotation; it reads the old value through a hidden
+  prompt.
+- `DATABASE_URL`, `DATABASE_ADMIN_URL` and `REDIS_URL` contain passwords, so they are
+  `SecretStr`.
+  - The app uses `navigo_app` (DML only). The owner role `booking` is for migrations only.
+  - Role setup lives in `docker/postgres/init/10-app-role.sh` and is idempotent. Re-run it
+    after rotating a password with
+    `MSYS_NO_PATHCONV=1 docker compose exec -T postgres sh /docker-entrypoint-initdb.d/10-app-role.sh`.
+- The threat model, incident runbooks and incident log are in `SECURITY.md`. Keep its
+  `[done]/[planned]/[residual]` tags current.
 
 ## Login / credentials (`app/agent/credentials.py`)
 - The booking flow only needs "a valid session exists". How the session is obtained is up to a
@@ -181,6 +193,9 @@
   monitoring, and same-service siblings become `superseded`. `/status` shows recent bookings.
 - [x] Phase 6: browser-use adapter (0.13.14 with an action allowlist). The live run booked
   with 5 Gemini calls.
+- [ ] Security hardening (see SECURITY.md). Part 0 (threat model) and part 5 (infra: 127.0.0.1,
+  passwords, Redis requirepass, least-privilege DB role, hardened FastAPI) are done. Next is
+  part 2 (bot access), then 1, 3, 4, 6, 7.
 - [ ] Phase 7: DB persistence, idempotency, audit log
 - [ ] Phase 8: full Dockerization
 

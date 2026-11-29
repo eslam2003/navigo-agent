@@ -1,14 +1,22 @@
+# Local infrastructure. Secrets come from .env (generate them with scripts/gen_secret.py):
+#   POSTGRES_PASSWORD (owner/migrations), POSTGRES_APP_PASSWORD (app role), REDIS_PASSWORD
+# Ports are published on 127.0.0.1 ONLY, never on all interfaces.
 services:
   postgres:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: booking
-      POSTGRES_PASSWORD: booking
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (scripts/gen_secret.py)}
       POSTGRES_DB: booking
+      NAVIGO_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD in .env}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U booking -d booking"]
       interval: 5s
@@ -17,10 +25,19 @@ services:
 
   redis:
     image: redis:7-alpine
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env (scripts/gen_secret.py)}
+    # The password goes into a config file inside the container, not into argv (ps).
+    command:
+      - sh
+      - -c
+      - printf 'requirepass %s\n' "$$REDIS_PASSWORD" > /tmp/redis.conf && exec redis-server /tmp/redis.conf
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 10

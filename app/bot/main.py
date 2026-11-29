@@ -39,7 +39,7 @@ COMMANDS = {
 
 def build_coordinator(bot: Bot) -> BookingCoordinator:
     s = get_settings()
-    r = redis.Redis.from_url(s.redis_url, decode_responses=True)
+    r = redis.Redis.from_url(s.redis_url.get_secret_value(), decode_responses=True)
     prefs = RedisPrefsStore(r)
     # /mode (per user) > ADAPTER_MODE (default "playwright")
     registry = AdapterRegistry(
@@ -79,7 +79,9 @@ async def main() -> None:
     await set_commands(bot)
     me = await bot.get_me()
     coordinator = build_coordinator(bot)
-    events_redis = aioredis.Redis.from_url(settings.redis_url, decode_responses=True)
+    events_redis = aioredis.Redis.from_url(
+        settings.redis_url.get_secret_value(), decode_responses=True
+    )
     consumer = asyncio.create_task(consume_events(events_redis, coordinator.handle_event))
     log.info(
         "starting polling as @%s (env=%s, monitor interval=%ss)",

@@ -11,7 +11,9 @@ from app.core.config import get_settings
 
 settings = get_settings()
 
-celery_app = Celery("navigo", broker=settings.redis_url, include=["app.workers.tasks"])
+celery_app = Celery(
+    "navigo", broker=settings.redis_url.get_secret_value(), include=["app.workers.tasks"]
+)
 
 # Scan often enough to honour short local intervals; each request still respects its own
 # next_check_at (>= MONITOR_MIN_INTERVAL_SECONDS + jitter).
