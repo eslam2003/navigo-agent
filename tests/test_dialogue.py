@@ -294,6 +294,9 @@ async def test_handler_keeps_message_order_and_shows_progress(monkeypatch):
             sent.append(text)
 
     class FakeCoordinator:
+        from app.agent.prefs import PrefsStore
+
+        prefs = PrefsStore()
         conversations = ConversationStore()
         _lock = asyncio.Lock()
 
@@ -306,7 +309,7 @@ async def test_handler_keeps_message_order_and_shows_progress(monkeypatch):
         def is_duplicate(self, uid, intent):
             return False
 
-    async def fake_respond(ctx, text, llm, default_lang="ar"):
+    async def fake_respond(ctx, text, llm, default_lang="ar", force_lang=None):
         await asyncio.sleep(0.3 if text == "slow" else 0)
         return [f"reply:{text}"]
 

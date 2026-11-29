@@ -53,11 +53,13 @@ async def respond(
     llm: LLMProvider | None,
     today: date | None = None,
     default_lang: str = "ar",
+    force_lang: str | None = None,
 ) -> list[str]:
+    """`force_lang`: the user picked a language with /lang; it wins over detection."""
     history = ctx.history_text()
     ctx.add("user", text)
     ctx.effect = None
-    lang = detect_language(text, ctx.intent.language if ctx.intent else default_lang)
+    lang = force_lang or detect_language(text, ctx.intent.language if ctx.intent else default_lang)
     replies = await _respond(ctx, text, llm, today, history, lang)
     for r in replies:
         ctx.add("bot", r)

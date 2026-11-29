@@ -16,8 +16,11 @@ T = {
             "• «احجزلي أقرب ميعاد تجديد جواز سفر، ولو مفيش راقب وبلّغني»\n"
             "• «عايز كشف أسنان الأسبوع الجاي الصبح»\n\n"
             "مش هحجز ولا هدفع أي حاجة غير لما تدوس «تأكيد» بنفسك.\n"
-            "الأوامر: /help /status /cancel /reset\n\nالخدمات المتاحة:\n{services}"
+            "الأوامر: /help /status /cancel /reset /lang\n\nالخدمات المتاحة:\n{services}"
         ),
+        "lang_choose": "تحب أكلّمك بأنهي لغة؟",
+        "lang_set": "تمام، هكلّمك بالعربي من هنا ورايح 👌",
+        "lang_auto": "تمام، هرد عليك باللغة اللي بتكتب بيها 👌",
         "processing": "جاري المعالجة… ⏳",
         "ask_service": "تمام 👌 بس قولّي الأول عايز تحجز في أنهي خدمة؟\n{services}",
         "ask_date": "حلو، {service}. تحب ميعاد في يوم معيّن، ولا أقرب ميعاد متاح وخلاص؟",
@@ -114,8 +117,11 @@ T = {
             '• "Book the nearest passport renewal slot; if none, monitor and notify me"\n'
             '• "Dental check-up next week, mornings"\n\n'
             "I never book or pay without you pressing Confirm.\n"
-            "Commands: /help /status /cancel /reset\n\nAvailable services:\n{services}"
+            "Commands: /help /status /cancel /reset /lang\n\nAvailable services:\n{services}"
         ),
+        "lang_choose": "Which language should I use?",
+        "lang_set": "OK, I'll talk to you in English from now on 👌",
+        "lang_auto": "OK, I'll reply in whatever language you write in 👌",
         "processing": "Processing… ⏳",
         "ask_service": "Sure 👌 Which service do you want to book?\n{services}",
         "ask_date": "Got it, {service}. Any specific day, or just the nearest available slot?",

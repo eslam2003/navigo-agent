@@ -12,30 +12,39 @@ import logging
 
 from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandStart
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from app.agent.llm import get_llm
+from app.agent.prefs import resolve_language
 from app.bot.booking import BookingCoordinator
-from app.bot.dialogue import detect_language, respond
+from app.bot.dialogue import respond
 from app.bot.texts import services_list, t
+
+LANG_KEYBOARD = InlineKeyboardMarkup(
+    inline_keyboard=[
+        [
+            InlineKeyboardButton(text="العربي", callback_data="lang:ar"),
+            InlineKeyboardButton(text="English", callback_data="lang:en"),
+        ],
+        [InlineKeyboardButton(text="تلقائي / Auto", callback_data="lang:auto")],
+    ]
+)
 
 log = logging.getLogger(__name__)
 router = Router(name="main")
 
-_user_langs: dict[int, str] = {}
 PROGRESS_AFTER_SECONDS = 3.0
 
 
-def user_lang(message: Message | CallbackQuery, text: str | None = None) -> str:
-    """First contact: Telegram language_code. Afterwards: the language the user writes in."""
+def user_lang(
+    message: Message | CallbackQuery, coordinator: BookingCoordinator, text: str | None = None
+) -> str:
+    """Manual /lang choice > language just written > language last written (persisted in Redis,
+    survives restarts) > Telegram language_code on first contact."""
     user = message.from_user
-    uid = user.id if user else 0
-    if uid not in _user_langs:
-        code = (user.language_code or "") if user else ""
-        _user_langs[uid] = "ar" if code.startswith("ar") or not code else "en"
-    if text and not text.startswith("/"):
-        _user_langs[uid] = detect_language(text, _user_langs[uid])
-    return _user_langs[uid]
+    return resolve_language(
+        coordinator.prefs, user.id if user else 0, user.language_code if user else None, text
+    )
 
 
 async def run_with_progress(
@@ -70,19 +79,53 @@ async def run_with_progress(
 
 @router.message(CommandStart())
 @router.message(Command("help"))
-async def cmd_help(message: Message) -> None:
-    lang = user_lang(message)
+async def cmd_help(message: Message, coordinator: BookingCoordinator) -> None:
+    lang = user_lang(message, coordinator)
     await message.answer(t(lang, "help", services=services_list(lang)))
 
 
 @router.message(Command("status"))
 async def cmd_status(message: Message, coordinator: BookingCoordinator) -> None:
-    await message.answer(coordinator.status_text(message.from_user.id, user_lang(message)))
+    lang = user_lang(message, coordinator)
+    await message.answer(coordinator.status_text(message.from_user.id, lang))
+
+
+@router.message(Command("lang"))
+async def cmd_lang(message: Message, coordinator: BookingCoordinator) -> None:
+    uid = message.from_user.id
+    arg = (message.text or "").split(maxsplit=1)[1:]
+    choice = arg[0].strip().lower() if arg else ""
+    if choice in ("ar", "en"):
+        coordinator.prefs.set_lang(uid, choice, "manual")
+        await message.answer(t(choice, "lang_set"))
+    elif choice == "auto":
+        coordinator.prefs.set_lang(uid, None, None)
+        await message.answer(t(user_lang(message, coordinator), "lang_auto"))
+    else:
+        lang = user_lang(message, coordinator)
+        await message.answer(t(lang, "lang_choose"), reply_markup=LANG_KEYBOARD)
+
+
+@router.callback_query(F.data.startswith("lang:"))
+async def on_lang_button(cb: CallbackQuery, bot: Bot, coordinator: BookingCoordinator) -> None:
+    choice = cb.data.split(":", 1)[1]
+    if choice in ("ar", "en"):
+        coordinator.prefs.set_lang(cb.from_user.id, choice, "manual")
+        text = t(choice, "lang_set")
+    else:
+        coordinator.prefs.set_lang(cb.from_user.id, None, None)
+        text = t(user_lang(cb, coordinator), "lang_auto")
+    await cb.answer()
+    if cb.message:
+        with contextlib.suppress(Exception):
+            await bot.edit_message_text(
+                text, chat_id=cb.message.chat.id, message_id=cb.message.message_id
+            )
 
 
 @router.message(Command("cancel"))
 async def cmd_cancel(message: Message, coordinator: BookingCoordinator) -> None:
-    uid, lang = message.from_user.id, user_lang(message)
+    uid, lang = message.from_user.id, user_lang(message, coordinator)
     async with coordinator.user_lock(uid):
         n = await coordinator.cancel_all(uid)
         ctx = coordinator.conversations.get(uid)
@@ -93,7 +136,7 @@ async def cmd_cancel(message: Message, coordinator: BookingCoordinator) -> None:
 @router.message(Command("reset"))
 async def cmd_reset(message: Message, coordinator: BookingCoordinator) -> None:
     coordinator.conversations.reset(message.from_user.id)
-    await message.answer(t(user_lang(message), "reset"))
+    await message.answer(t(user_lang(message, coordinator), "reset"))
 
 
 # ---------------------------------------------------------------------- text
@@ -109,10 +152,16 @@ async def on_text(message: Message, bot: Bot, coordinator: BookingCoordinator) -
             await coordinator.handle_login_input(uid, chat_id, message.message_id, message.text)
             return
 
-        lang = user_lang(message, message.text)
+        lang = user_lang(message, coordinator, message.text)
+        manual = coordinator.prefs.get(uid).lang_source == "manual"
         ctx = coordinator.conversations.get(uid)
         replies, progress_id = await run_with_progress(
-            bot, chat_id, lang, respond(ctx, message.text, get_llm(), default_lang=lang)
+            bot,
+            chat_id,
+            lang,
+            respond(
+                ctx, message.text, get_llm(), default_lang=lang, force_lang=lang if manual else None
+            ),
         )
         coordinator.conversations.touch(uid)
         effect, ctx.effect = ctx.effect, None
@@ -155,7 +204,7 @@ async def on_text(message: Message, bot: Bot, coordinator: BookingCoordinator) -
 
 @router.callback_query(F.data.startswith("bk:"))
 async def on_button(cb: CallbackQuery, bot: Bot, coordinator: BookingCoordinator) -> None:
-    uid, lang = cb.from_user.id, user_lang(cb)
+    uid, lang = cb.from_user.id, user_lang(cb, coordinator)
     chat_id = cb.message.chat.id if cb.message else uid
     async with coordinator.user_lock(uid):
         if not await coordinator.button_is_current(uid, cb.data):

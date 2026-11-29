@@ -17,6 +17,7 @@ from app.adapters.registry import AdapterRegistry
 from app.adapters.session_store import SessionStore
 from app.agent.conversation import ConversationStore
 from app.agent.graph import GraphDeps
+from app.agent.prefs import RedisPrefsStore
 from app.agent.requests import BookingLedger, RedisRequestStore
 from app.agent.runner import BookingRunner
 from app.bot.booking import BookingCoordinator
@@ -30,9 +31,9 @@ log = logging.getLogger(__name__)
 
 COMMANDS = {
     "ar": [("help", "إزاي تستخدم NaviGo"), ("status", "طلباتي"), ("cancel", "إلغاء الطلبات"),
-           ("reset", "نبدأ من الأول")],
+           ("reset", "نبدأ من الأول"), ("lang", "اللغة")],
     "en": [("help", "How to use NaviGo"), ("status", "My requests"), ("cancel", "Cancel requests"),
-           ("reset", "Start over")],
+           ("reset", "Start over"), ("lang", "Language")],
 }  # fmt: skip
 
 
@@ -40,8 +41,15 @@ def build_coordinator(bot: Bot) -> BookingCoordinator:
     s = get_settings()
     registry = AdapterRegistry(SessionStore())
     runner = BookingRunner(GraphDeps(registry, BookingLedger()))
-    store = RedisRequestStore(redis.Redis.from_url(s.redis_url, decode_responses=True))
-    return BookingCoordinator(runner, registry, store, ConversationStore(), TelegramNotifier(bot))
+    r = redis.Redis.from_url(s.redis_url, decode_responses=True)
+    return BookingCoordinator(
+        runner,
+        registry,
+        RedisRequestStore(r),
+        ConversationStore(),
+        TelegramNotifier(bot),
+        prefs=RedisPrefsStore(r),
+    )
 
 
 def build_dispatcher(coordinator: BookingCoordinator) -> Dispatcher:

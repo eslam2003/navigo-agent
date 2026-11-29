@@ -28,6 +28,7 @@ from app.agent.credentials import (
     provider_for,
 )
 from app.agent.intent import BookingIntent
+from app.agent.prefs import PrefsStore
 from app.agent.requests import BookingRequest, RequestStore
 from app.agent.runner import BookingRunner, Outcome
 from app.bot.texts import (
@@ -91,7 +92,9 @@ class BookingCoordinator:
         conversations: ConversationStore,
         notifier: Notifier,
         provider_factory: Callable[[str], CredentialProvider] = provider_for,
+        prefs: PrefsStore | None = None,
     ):
+        self.prefs = prefs or PrefsStore()
         self.runner = runner
         self.registry = registry
         self.requests = requests
