@@ -3,7 +3,8 @@
 - RequestStore: in-memory (tests / single process).
 - RedisRequestStore: shared between the bot process and Celery workers.
 Both store requests as JSON, so they behave identically (no shared mutable objects): callers
-must persist changes with `update()` / `update_if()`. Phase 7 moves durable records to Postgres.
+must persist changes with `update()` / `update_if()`. Requests stay in Redis (encrypted, shared
+with the worker); the durable booking record is the Postgres ledger (app.db.ledger, Phase 7).
 """
 
 import json
@@ -11,6 +12,7 @@ import secrets
 import threading
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
+from typing import Protocol
 
 from app.agent.intent import BookingIntent
 
@@ -295,8 +297,22 @@ def booking_key(user_id: int, service: str, slot_id: str) -> str:
     return f"{user_id}:{service}:{slot_id}"
 
 
+class Ledger(Protocol):
+    """Booking idempotency ledger: BookingLedger (memory) or app.db.ledger.PgBookingLedger."""
+
+    async def claim(self, key: str) -> bool: ...
+    async def complete(self, key: str, booking: dict) -> None: ...
+    async def release(self, key: str) -> None: ...
+    async def get(self, key: str) -> dict | None: ...
+    async def in_progress(self, key: str) -> bool: ...
+    async def delete_user(self, user_id: int) -> int: ...
+
+
 class BookingLedger:
-    """Idempotency for bookings: one booking per (user, service, slot), even under races."""
+    """Idempotency for bookings: one booking per (user, service, slot), even under races.
+
+    In-memory (tests, PERSISTENCE=memory). `app.db.ledger.PgBookingLedger` has the same async
+    interface and survives restarts."""
 
     _IN_PROGRESS = object()
 
@@ -304,27 +320,27 @@ class BookingLedger:
         self._entries: dict[str, object] = {}
         self._lock = threading.Lock()
 
-    def claim(self, key: str) -> bool:
+    async def claim(self, key: str) -> bool:
         with self._lock:
             if key in self._entries:
                 return False
             self._entries[key] = self._IN_PROGRESS
             return True
 
-    def complete(self, key: str, booking: dict) -> None:
+    async def complete(self, key: str, booking: dict) -> None:
         with self._lock:
             self._entries[key] = booking
 
-    def release(self, key: str) -> None:
+    async def release(self, key: str) -> None:
         with self._lock:
             if self._entries.get(key) is self._IN_PROGRESS:
                 del self._entries[key]
 
-    def get(self, key: str) -> dict | None:
+    async def get(self, key: str) -> dict | None:
         v = self._entries.get(key)
         return None if v is None or v is self._IN_PROGRESS else v  # type: ignore[return-value]
 
-    def delete_user(self, user_id: int) -> int:
+    async def delete_user(self, user_id: int) -> int:
         prefix = f"{user_id}:"
         with self._lock:
             mine = [k for k in self._entries if k.startswith(prefix)]
@@ -332,5 +348,5 @@ class BookingLedger:
                 del self._entries[k]
         return len(mine)
 
-    def in_progress(self, key: str) -> bool:
+    async def in_progress(self, key: str) -> bool:
         return self._entries.get(key) is self._IN_PROGRESS

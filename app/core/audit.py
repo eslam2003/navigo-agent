@@ -5,8 +5,9 @@ input_rejected, request_refused, login_ok, login_failed, booking_done, payment_c
 payment_declined, data_deleted.
 
 Each event is a JSON line on the `navigo.audit` logger (covered by the redaction filter) and,
-when a sink is configured, also appended to a capped Redis list (`navigo:audit`, newest last).
-Phase 7 moves the sink to a Postgres table.
+when a sink is configured, also appended to a capped Redis list (`navigo:audit`, newest last) and
+to an outbox list (`navigo:audit:outbox`) that `app.db.audit_sink` drains into the Postgres table
+`audit_log` (Phase 7). Writing stays a fast Redis push, so auditing never blocks a request.
 """
 
 import json
@@ -16,6 +17,8 @@ import time
 log = logging.getLogger("navigo.audit")
 AUDIT_KEY = "navigo:audit"
 AUDIT_MAX = 10_000
+OUTBOX_KEY = "navigo:audit:outbox"
+OUTBOX_MAX = 100_000  # if Postgres is down for long, the oldest entries are dropped
 _ALLOWED = (str, int, float, bool, type(None))
 
 _sink = None
@@ -38,6 +41,8 @@ def audit(event: str, *, user: int | None = None, **fields) -> dict:
             pipe = _sink.pipeline()
             pipe.rpush(AUDIT_KEY, line)
             pipe.ltrim(AUDIT_KEY, -AUDIT_MAX, -1)
+            pipe.rpush(OUTBOX_KEY, line)
+            pipe.ltrim(OUTBOX_KEY, -OUTBOX_MAX, -1)
             pipe.execute()
         except Exception:  # auditing must never break the request
             logging.getLogger(__name__).exception("audit sink failed")

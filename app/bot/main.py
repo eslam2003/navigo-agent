@@ -12,13 +12,14 @@ import redis
 import redis.asyncio as aioredis
 from aiogram import Bot, Dispatcher
 from aiogram.types import BotCommand, BotCommandScopeDefault
+from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from app.adapters.registry import AdapterRegistry
 from app.adapters.session_store import SessionStore
 from app.agent.conversation import ConversationStore
 from app.agent.graph import GraphDeps
 from app.agent.prefs import RedisPrefsStore
-from app.agent.requests import BookingLedger, RedisRequestStore
+from app.agent.requests import BookingLedger, Ledger, RedisRequestStore
 from app.agent.runner import BookingRunner
 from app.bot.access import AccessMiddleware, AccessStore, RedisAccessStore
 from app.bot.booking import BookingCoordinator
@@ -42,7 +43,10 @@ COMMANDS = {
 }  # fmt: skip
 
 
-def build_coordinator(bot: Bot) -> BookingCoordinator:
+def build_coordinator(
+    bot: Bot, ledger: Ledger | None = None, checkpointer: BaseCheckpointSaver | None = None
+) -> BookingCoordinator:
+    """Defaults are in-memory (PERSISTENCE=memory); main() passes the Postgres ones."""
     s = get_settings()
     r = redis.Redis.from_url(s.redis_url.get_secret_value(), decode_responses=True)
     prefs = RedisPrefsStore(r)
@@ -51,7 +55,7 @@ def build_coordinator(bot: Bot) -> BookingCoordinator:
     registry = AdapterRegistry(
         SessionStore(), mode_for=lambda uid: prefs.get(uid).adapter_mode or s.adapter_mode
     )
-    runner = BookingRunner(GraphDeps(registry, BookingLedger()))
+    runner = BookingRunner(GraphDeps(registry, ledger or BookingLedger()), checkpointer)
     return BookingCoordinator(
         runner,
         registry,
@@ -90,15 +94,43 @@ async def main() -> None:
     bot = Bot(settings.telegram_bot_token.get_secret_value())
     await set_commands(bot)
     me = await bot.get_me()
-    coordinator = build_coordinator(bot)
+    async with contextlib.AsyncExitStack() as stack:
+        await run_bot(bot, me.username, stack)
+
+
+async def run_bot(bot: Bot, username: str | None, stack: contextlib.AsyncExitStack) -> None:
+    settings = get_settings()
     events_redis = aioredis.Redis.from_url(
         settings.redis_url.get_secret_value(), decode_responses=True
     )
-    consumer = asyncio.create_task(consume_events(events_redis, coordinator.handle_event))
+    stack.push_async_callback(events_redis.aclose)
+    background: list[asyncio.Task] = []
+    if settings.persistence == "postgres":
+        # Phase 7: checkpoints, ledger and audit trail in Postgres (app role, DML only).
+        from app.db import app_engine
+        from app.db.audit_sink import run_audit_sink
+        from app.db.checkpoint import open_checkpointer
+        from app.db.ledger import PgBookingLedger
+
+        engine = app_engine()
+        stack.push_async_callback(engine.dispose)
+        checkpointer = await stack.enter_async_context(
+            open_checkpointer(settings.database_url.get_secret_value())
+        )
+        ledger = PgBookingLedger(engine, settings.ledger_claim_ttl_seconds)
+        coordinator = build_coordinator(bot, ledger, checkpointer)
+        background.append(
+            asyncio.create_task(run_audit_sink(events_redis, engine, settings.audit_retention_days))
+        )
+    else:
+        log.warning("PERSISTENCE=memory: pending confirmations are lost on restart")
+        coordinator = build_coordinator(bot)
+    background.append(asyncio.create_task(consume_events(events_redis, coordinator.handle_event)))
     log.info(
-        "starting polling as @%s (env=%s, monitor interval=%ss)",
-        me.username,
+        "starting polling as @%s (env=%s, persistence=%s, monitor interval=%ss)",
+        username,
         settings.app_env,
+        settings.persistence,
         settings.monitor_interval_seconds,
     )
     try:
@@ -109,10 +141,11 @@ async def main() -> None:
             log.warning("ADMIN_USER_IDS is empty: nobody can approve new users")
         await build_dispatcher(coordinator, access).start_polling(bot)
     finally:
-        consumer.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await consumer
-        await events_redis.aclose()
+        for task in background:
+            task.cancel()
+        for task in background:
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
 
 if __name__ == "__main__":

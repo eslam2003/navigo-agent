@@ -266,7 +266,7 @@ class BookingCoordinator:
         cancelled = await self.cancel_all(user_id)
         for tid in task_ids:
             await self.registry.close(tid)
-        self.runner.forget(user_id, task_ids)
+        await self.runner.forget(user_id, task_ids)
         deleted = self.requests.delete_user(user_id)
         self.conversations.reset(user_id)
         if self.prefs is not None:

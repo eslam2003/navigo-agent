@@ -96,6 +96,14 @@ class Settings(BaseSettings):
     # Data retention (security part 6)
     conversation_ttl_seconds: int = 30 * 60
     finished_request_ttl_days: int = 30
+    audit_retention_days: int = 365
+
+    # Persistence (Phase 7). "postgres": graph checkpoints, booking ledger and audit log live in
+    # Postgres and survive restarts. "memory": in-process only (tests, quick local runs).
+    persistence: Literal["postgres", "memory"] = "postgres"
+    # A ledger claim older than this is treated as abandoned (crash mid-booking) and can be
+    # re-claimed. Must exceed the longest booking step.
+    ledger_claim_ttl_seconds: int = 900
 
     # Internal API (app/api): closed CORS by default, small request bodies.
     api_cors_origins: list[str] = []

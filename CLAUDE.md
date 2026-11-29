@@ -102,9 +102,6 @@
   `{id}-{run}`). Inline buttons carry the **request id**, not the task id.
 - `celery_app.py`: beat runs `scan_monitoring` every `max(5, min(30, interval/6))` seconds. A
   Redis lock prevents overlapping scans.
-- Known limitation until Phase 7: the LangGraph checkpointer and the booking ledger live in
-  memory in the bot process. If the bot restarts, any confirmation that is still waiting is lost;
-  the request stays in Redis.
 - Language (`app/agent/prefs.py`, Redis `UserPrefs`, survives restarts): manual `/lang ar|en`
   wins, then the language just written, then the language last written, then Telegram
   `language_code` on first contact. Commands and buttons follow it. `/lang auto` resets.
@@ -114,6 +111,38 @@
   plus bookings from the last 24 h with their reference.
 - `BookingRequest.from_json` ignores unknown fields (mixed versions don't crash), but after
   changing the model still restart the bot AND the worker.
+
+## Persistence (Phase 7)
+- `PERSISTENCE=postgres` (default) or `memory` (tests, quick runs). With postgres the bot keeps
+  graph checkpoints, the booking ledger and the audit trail in Postgres, so a confirmation that
+  is still waiting survives a bot restart. After a restart the registry builds a new adapter
+  from the encrypted session.
+- Schema: `uv run python -m app.db.migrate` (idempotent). It uses `DATABASE_ADMIN_URL` (owner
+  role) and runs:
+  - Alembic (`migrations/`, tables `bookings` and `audit_log`);
+  - LangGraph's checkpoint migrations;
+  - the grants. `navigo_app` has DML only; `audit_log` is append-only (no UPDATE), and
+    `alembic_version`/`checkpoint_migrations` are read-only.
+  - Run it after pulling schema changes. New migration: `alembic revision -m ...` (never
+    autogenerate against a live DB with the app role).
+- `app/db/ledger.py` `PgBookingLedger`: async, the same interface as the in-memory
+  `BookingLedger` (protocol `Ledger`). The primary key decides claim races. A claim older than
+  `LEDGER_CLAIM_TTL_SECONDS` (900) counts as abandoned and can be taken over. The booking JSON is
+  Fernet-encrypted.
+- `app/db/checkpoint.py`: `AsyncPostgresSaver` with `EncryptedSerializer(FernetCipher)` (key
+  ring), so checkpoint blobs never hold plaintext names.
+  - psycopg async cannot run on Windows' Proactor loop (Playwright needs Proactor). The saver
+    therefore lives on a private SelectorEventLoop thread, and `ThreadLoopSaver` forwards calls
+    to it. This is the same on Linux.
+  - `libpq_url()` maps `localhost` to `127.0.0.1`. Otherwise psycopg tries `::1` first and
+    hangs for the whole `connect_timeout` (10 s per connect).
+- Audit: `audit()` also pushes to the Redis outbox `navigo:audit:outbox`. The bot task
+  `run_audit_sink` drains it into `audit_log` (at-least-once) every 5 s and purges rows older
+  than `AUDIT_RETENTION_DAYS` (365). If Postgres is down, entries wait in Redis (cap 100k).
+- Requests stay in Redis (encrypted, shared with the worker). Conversations stay in memory
+  (30 min, never on disk), by design.
+- Tests: `tests/test_persistence.py` runs offline on SQLite. Postgres tests run with
+  `RUN_PG=1` (they use the real `.env` URLs and clean up after themselves).
 
 ## browser-use adapter (Phase 6)
 - `app/adapters/browser_use_adapter.py` targets browser-use **0.13.14** (pinned).
@@ -198,8 +227,6 @@
     never LLM-written.
 - [x] Phase 3: Playwright adapter (`app/adapters/mock_playwright.py`) and Fernet session store
 - [x] Phase 4: LangGraph flow with confirmation buttons, chat login, idempotent requests
-  - In-memory stores (requests, ledger, checkpointer, conversations) move to Postgres in
-    Phase 7.
 - [x] Phase 5: Celery monitoring (worker + beat, Redis-shared requests, worker→bot events)
 - [x] After Phase 5: reply language persisted per user + `/lang`. A booked request leaves
   monitoring, and same-service siblings become `superseded`. `/status` shows recent bookings.
@@ -221,7 +248,7 @@
     override-dependencies` in `pyproject.toml` lifts them. Re-check if browser-use changes.
   - bandit false positives: `# nosec <id>` on the flagged line, the reason on the line above
     (bandit reads every word after `nosec` as a test id).
-- [ ] Phase 7: DB persistence, idempotency, audit log
+- [x] Phase 7: DB persistence, idempotency, audit log (see "Persistence (Phase 7)")
 - [ ] Phase 8: full Dockerization
 
 ## Machine / paths (since 2026-11-29)

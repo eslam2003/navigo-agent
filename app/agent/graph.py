@@ -33,7 +33,7 @@ from app.adapters.base import (
 from app.adapters.registry import AdapterRegistry
 from app.agent.catalog import SITES
 from app.agent.intent import BookingIntent
-from app.agent.requests import BookingLedger, booking_key
+from app.agent.requests import Ledger, booking_key
 
 log = logging.getLogger(__name__)
 
@@ -60,7 +60,7 @@ class BookingState(TypedDict, total=False):
 @dataclass
 class GraphDeps:
     adapters: AdapterRegistry
-    ledger: BookingLedger
+    ledger: Ledger
 
 
 def slot_to_dict(s: SlotInfo) -> dict:
@@ -147,10 +147,10 @@ def build_graph(deps: GraphDeps) -> StateGraph:
         i = intent_of(s)
         slot = slot_from_dict(s["offered"])
         key = booking_key(s["user_id"], i.service, slot.id)
-        existing = deps.ledger.get(key)
+        existing = await deps.ledger.get(key)
         if existing:
             return {"booking": {**existing, "duplicate": True}, "status": "booked"}
-        if not deps.ledger.claim(key):  # someone else is booking this exact slot right now
+        if not await deps.ledger.claim(key):  # someone else is booking this exact slot right now
             return {"status": "failed", "error": "booking_in_progress"}
         adapter = await adapter_of(s)
         name = s.get("full_name") or "Customer"
@@ -160,7 +160,7 @@ def build_graph(deps: GraphDeps) -> StateGraph:
             except PaymentConfirmationRequired as e:
                 # Nothing was submitted. Release while we wait for the user's decision; the node
                 # re-runs from the top on resume and claims again.
-                deps.ledger.release(key)
+                await deps.ledger.release(key)
                 answer = interrupt(
                     {
                         "type": "confirm_payment",
@@ -171,27 +171,27 @@ def build_graph(deps: GraphDeps) -> StateGraph:
                 )
                 if answer != "confirm":
                     return {"status": "cancelled", "error": "payment_declined"}
-                if not deps.ledger.claim(key):
+                if not await deps.ledger.claim(key):
                     return {"status": "failed", "error": "booking_in_progress"}
                 result = await adapter.book(slot, name, payment_confirmed=True)
         except SlotUnavailable:
-            deps.ledger.release(key)
+            await deps.ledger.release(key)
             return {
                 "status": "slot_taken",
                 "excluded": [*s.get("excluded", []), slot.id],
                 "offered": None,
             }
         except SessionExpired:
-            deps.ledger.release(key)
+            await deps.ledger.release(key)
             return {"status": "session_expired", "session_retries": s.get("session_retries", 0) + 1}
         except LLMBudgetExceeded as e:
-            deps.ledger.release(key)
+            await deps.ledger.release(key)
             return budget_failure(e)
         except AdapterError as e:
-            deps.ledger.release(key)
+            await deps.ledger.release(key)
             return {"status": "failed", "error": str(e)}
         booking = {"ref": result.ref, "slot": slot_to_dict(result.slot), "paid": result.paid}
-        deps.ledger.complete(key, booking)
+        await deps.ledger.complete(key, booking)
         return {"booking": booking, "status": "booked"}
 
     async def schedule_monitoring(s: BookingState) -> dict[str, Any]:

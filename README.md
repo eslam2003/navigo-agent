@@ -29,8 +29,9 @@ docker compose ps               # both should be "healthy"
 
 ## Run (local)
 
-Postgres and Redis must be up (`docker compose up -d postgres redis`). Then open four
-terminals in the project folder:
+Postgres and Redis must be up (`docker compose up -d postgres redis`). Apply the schema once
+(and after pulling schema changes): `uv run python -m app.db.migrate` (needs `DATABASE_ADMIN_URL`).
+Then open four terminals in the project folder:
 
 ```powershell
 uv run uvicorn mock_site.main:app --port 8001                          # 1) mock booking site

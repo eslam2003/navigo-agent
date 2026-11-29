@@ -22,6 +22,9 @@ dependencies = [
     "browser-use==0.13.14",
     "langgraph>=0.2",
     "cryptography>=43",
+    "langgraph-checkpoint-postgres>=3.2.1",
+    "psycopg[binary]>=3.3.9",
+    "psycopg-pool>=3.3.3",
 ]
 
 [dependency-groups]

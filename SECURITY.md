@@ -14,7 +14,7 @@ layer has to limit the damage.
 |---|-------|----------------|----------------|
 | A1 | **Site sessions** (Playwright `storage_state`, cookies) | `storage_states/*.enc` (Fernet) | Attacker acts on the site as the user: books, cancels, reads personal data |
 | A2 | **User credentials** (username, password, OTP) | Never stored. Held in memory for one login call (test-only chat login) | Full account takeover on the site |
-| A3 | **Bookings / payments** | mock site; Redis requests; ledger (Postgres after Phase 7) | Unwanted or duplicate bookings, money spent without consent |
+| A3 | **Bookings / payments** | mock site; Redis requests; ledger `bookings` + graph checkpoints in Postgres (Phase 7, encrypted) | Unwanted or duplicate bookings, money spent without consent |
 | A4 | **API keys**: Telegram bot token, Gemini key, `ENCRYPTION_KEY`, `ADMIN_TOKEN`, DB/Redis passwords | `.env` (local), env vars (prod) | Bot hijack (impersonating us to users), LLM bill/quota abuse, decrypting every session |
 | A5 | **Personal data**: Telegram id/name, full name, booking history, chat history | Redis (requests, prefs), memory (conversations), logs | Privacy breach |
 | A6 | **The host** (laptop / VPS) | — | Everything above, plus a pivot point for other attacks |
@@ -91,12 +91,20 @@ layer has to limit the damage.
   key ring; legacy plaintext was migrated (`scripts/encrypt_redis.py`, 2026-11-29: 1 value, 0
   left). Prefs (`language`, `mode`) and the approved-users set hold ids and settings only and stay
   plaintext. Conversations live **only in the bot's memory** (never written to disk), 30 min TTL
-  (`CONVERSATION_TTL_SECONDS`). Postgres fields get the same treatment in Phase 7.
+  (`CONVERSATION_TTL_SECONDS`). **[done Phase 7]** Postgres: the `bookings.booking` column (reference,
+  slot) is a Fernet token, and every LangGraph checkpoint blob (full name, slot, reference) goes
+  through `EncryptedSerializer` with the same key ring (tested: no plaintext name in
+  `checkpoint_blobs`). `audit_log` holds ids and scalars only. **[residual]**
+  `python -m app.core.crypto rotate` re-encrypts files only; Postgres tokens made with an old key
+  stay readable while that key is in the ring, so keep retired keys until the rows expire.
 - **Retention** **[done P6]**: finished requests (`booked`/`cancelled`/`failed`/`superseded`/
   `no_slots`) expire after `FINISHED_REQUEST_TTL_DAYS` (30); active requests have no TTL; expired
   ids are pruned from the index. Audit list capped at 10,000 entries.
-- **Audit log** **[done P6; Phase 7 moves it to a table]**: `app.core.audit.audit()` writes JSON
-  lines (`navigo.audit` logger) and a capped Redis list `navigo:audit`: `access_denied`,
+- **Audit log** **[done P6; table done Phase 7]**: `app.core.audit.audit()` writes JSON
+  lines (`navigo.audit` logger), a capped Redis list `navigo:audit`, and an outbox that the bot
+  drains into the Postgres table `audit_log` (at-least-once; the app role can INSERT, SELECT and
+  DELETE for retention but **not UPDATE**, so past entries cannot be rewritten; retention
+  `AUDIT_RETENTION_DAYS`=365). Events: `access_denied`,
   `access_approved`, `access_revoked`, `admin_denied`, `rate_limited`, `input_rejected`,
   `request_refused`, `login_ok`, `login_failed`, `booking_done`, `payment_confirmed`,
   `payment_declined`, `data_deleted`. Ids and scalar fields only (anything else is dropped), no

@@ -30,11 +30,11 @@ class BookingRunner:
         self.graph = build_graph(deps).compile(checkpointer=self.checkpointer)
         self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
-    def forget(self, user_id: int, task_ids: list[str]) -> None:
+    async def forget(self, user_id: int, task_ids: list[str]) -> None:
         """Delete a user's graph checkpoints and booking-ledger entries (/deletemydata)."""
         for tid in task_ids:
-            self.checkpointer.delete_thread(tid)
-        self.deps.ledger.delete_user(user_id)
+            await self.checkpointer.adelete_thread(tid)
+        await self.deps.ledger.delete_user(user_id)
 
     @staticmethod
     def _cfg(task_id: str) -> dict:
