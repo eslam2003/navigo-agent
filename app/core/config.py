@@ -99,6 +99,10 @@ class Settings(BaseSettings):
 
     # Browser
     browser_headless: bool = True
+    # Isolated browsers (security part 4): when set, Chromium runs in the hardened browser
+    # container and adapters attach over CDP via the launcher. Unset = local Chromium (dev).
+    browser_launcher_url: str | None = None
+    browser_launcher_token: SecretStr | None = None
 
     # Adapter selection: Playwright is the default for sites that have a deterministic adapter;
     # browser-use only when forced (ADAPTER_MODE=browser_use, or per user with /mode).

@@ -60,6 +60,7 @@ from app.adapters.base import (
     ensure_allowed,
     parse_money,
 )
+from app.adapters.remote_browser import RemoteBrowser, remote_enabled
 from app.core.config import get_settings
 from app.core.ratelimit import AsyncRateLimiter, RetryableError, with_retry
 
@@ -394,6 +395,7 @@ class BrowserUseAdapter(SiteAdapter):
         self._tmp: Path | None = None
         self._started = time.monotonic()
         self.blocked_requests: list[str] = []
+        self._remote = self._remote_browser = None
 
     # ------------------------------------------------------------ browser lifecycle
 
@@ -404,19 +406,27 @@ class BrowserUseAdapter(SiteAdapter):
 
         self._tmp = Path(tempfile.mkdtemp(prefix="navigo-bu-"))
         self._pw = await async_playwright().start()
-        self._ctx = await self._pw.chromium.launch_persistent_context(
-            str(self._tmp / "profile"),
-            headless=get_settings().browser_headless,
-            args=["--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1"],
-        )
+        cdp_url = None
+        if remote_enabled():  # isolated container: fresh browser per run, CDP via launcher
+            self._remote = RemoteBrowser()
+            cdp_url = await self._remote.acquire()
+            self._remote_browser = await self._pw.chromium.connect_over_cdp(cdp_url)
+            self._ctx = self._remote_browser.contexts[0]
+        else:
+            self._ctx = await self._pw.chromium.launch_persistent_context(
+                str(self._tmp / "profile"),
+                headless=get_settings().browser_headless,
+                args=["--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1"],
+            )
         await self._ctx.route("**/*", self._guard_request)
         cookies = (self._storage_state or {}).get("cookies") or []
         if cookies:
             await self._ctx.add_cookies(cookies)
         if self._task_runner is None:
-            port = await self._devtools_port()
+            if cdp_url is None:
+                cdp_url = f"http://127.0.0.1:{await self._devtools_port()}"
             self._own_runner = BrowserUseTaskRunner(
-                f"http://127.0.0.1:{port}",
+                cdp_url,
                 self._allowed_hosts(),
                 _rules(self.base_url),
                 self._tmp / "workspace",
@@ -473,15 +483,20 @@ class BrowserUseAdapter(SiteAdapter):
             )
         if self._own_runner is not None:
             await self._own_runner.close()
-        if self._ctx is not None:
+        if self._ctx is not None and self._remote is None:
             with contextlib.suppress(Exception):
                 await self._ctx.close()
+        if self._remote is not None:  # disconnect, then the launcher kills the browser
+            with contextlib.suppress(Exception):
+                await self._remote_browser.close()
+            await self._remote.release()
         if self._pw is not None:
             with contextlib.suppress(Exception):
                 await self._pw.stop()
         if self._tmp is not None:
             shutil.rmtree(self._tmp, ignore_errors=True)
         self._pw = self._ctx = self._tmp = self._own_runner = None
+        self._remote = self._remote_browser = None
 
     # ------------------------------------------------------------ running tasks
 

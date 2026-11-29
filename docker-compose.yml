@@ -42,5 +42,75 @@ services:
       timeout: 3s
       retries: 10
 
+  # ---------------------------------------------------------------- isolated browsers (part 4)
+  # `docker compose --profile isolated up -d browser mock_site`
+  # The browser has NO volume and NO internet: it sits only on `browsernet` (internal network),
+  # where the only site is mock_site. Sessions stay outside, injected/exported over CDP.
+  browser:
+    profiles: ["isolated"]
+    build:
+      context: .
+      dockerfile: docker/browser/Dockerfile
+    image: navigo-browser:1
+    environment:
+      LAUNCHER_TOKEN: ${BROWSER_LAUNCHER_TOKEN:?set BROWSER_LAUNCHER_TOKEN (scripts/gen_secret.py)}
+      MAX_BROWSERS: "4"
+      BROWSER_MAX_AGE_SECONDS: "900"
+    user: pwuser
+    read_only: true
+    tmpfs:
+      - /tmp:size=768m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1536m
+    cpus: 1.5
+    pids_limit: 512
+    networks: [browsernet]
+
+  mock_site:
+    profiles: ["isolated"]
+    build:
+      context: .
+      dockerfile: docker/app/Dockerfile
+    image: navigo-app:1
+    command: ["uvicorn", "mock_site.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      APP_ENV: local
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?}
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    networks: [browsernet]
+
+  # One-shot verification from inside the internal network (no published ports needed).
+  isolation-check:
+    profiles: ["isolated"]
+    image: navigo-app:1
+    depends_on: [browser, mock_site]
+    command: ["python", "scripts/isolation_check.py"]
+    environment:
+      APP_ENV: local
+      TELEGRAM_BOT_TOKEN: "0:isolation-check-dummy"
+      GEMINI_API_KEY: "isolation-check-dummy"
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?}
+      BROWSER_LAUNCHER_URL: http://browser:9300
+      BROWSER_LAUNCHER_TOKEN: ${BROWSER_LAUNCHER_TOKEN:?}
+      MOCK_SITE_URL: http://mock_site:8000
+      ALLOWED_SITE_HOSTS: '["mock_site"]'
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    networks: [browsernet]
+
+networks:
+  browsernet:
+    internal: true  # no route to the internet
+
 volumes:
   pgdata:

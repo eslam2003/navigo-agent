@@ -19,6 +19,7 @@ from app.adapters.base import (
     ensure_allowed,
     parse_money,
 )
+from app.adapters.remote_browser import RemoteBrowser, remote_enabled
 from app.core.config import get_settings
 
 log = logging.getLogger(__name__)
@@ -36,13 +37,22 @@ class MockSitePlaywrightAdapter(SiteAdapter):
         self._browser: Browser | None = None
         self._ctx: BrowserContext | None = None
         self._page: Page | None = None
+        self._remote: RemoteBrowser | None = None
 
     # ------------------------------------------------------------ lifecycle
 
     async def _ensure_page(self) -> Page:
         if self._page is None:
             self._pw = await async_playwright().start()
-            self._browser = await self._pw.chromium.launch(headless=get_settings().browser_headless)
+            if remote_enabled():  # isolated container: fresh browser per run, CDP via launcher
+                self._remote = RemoteBrowser()
+                self._browser = await self._pw.chromium.connect_over_cdp(
+                    await self._remote.acquire()
+                )
+            else:
+                self._browser = await self._pw.chromium.launch(
+                    headless=get_settings().browser_headless
+                )
             self._ctx = await self._browser.new_context(storage_state=self._storage_state)
             self._ctx.set_default_timeout(TIMEOUT_MS)
             self._page = await self._ctx.new_page()
@@ -61,7 +71,9 @@ class MockSitePlaywrightAdapter(SiteAdapter):
                 await obj.close()
         if self._pw is not None:
             await self._pw.stop()
-        self._pw = self._browser = self._ctx = self._page = None
+        if self._remote is not None:
+            await self._remote.release()
+        self._pw = self._browser = self._ctx = self._page = self._remote = None
 
     async def export_state(self) -> dict:
         if self._ctx is None:

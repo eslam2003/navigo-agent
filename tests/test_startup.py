@@ -58,3 +58,10 @@ def test_recorded_file_is_valid_and_holds_no_secret_values():
     for inc in data["incidents"]:
         for prints in inc["fingerprints"].values():
             assert all(len(p) == 16 and int(p, 16) >= 0 for p in prints)
+
+
+def test_missing_registry_fails_closed_in_production(monkeypatch, tmp_path):
+    monkeypatch.setattr(startup, "LEAKS_FILE", tmp_path / "missing.json")
+    with pytest.raises(SystemExit) as e:
+        startup.enforce_startup("bot", settings("production", "999:CLEAN_" + "z" * 30))
+    assert "leak registry missing" in str(e.value)

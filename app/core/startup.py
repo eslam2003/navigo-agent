@@ -53,6 +53,9 @@ def leaked_settings(settings: Settings, leaks: dict) -> list[tuple[str, str]]:
 def startup_problems(settings: Settings, leaks: dict | None = None) -> tuple[list[str], list[str]]:
     """(errors, warnings). Errors block startup in production only."""
     errors, warnings = [], []
+    if leaks is None and not LEAKS_FILE.exists():
+        # fail closed: an image built without the registry must not look "clean"
+        errors.append(f"leak registry missing ({LEAKS_FILE.name}): cannot verify secrets")
     for name, date in leaked_settings(settings, load_leaks() if leaks is None else leaks):
         errors.append(
             f"{name.upper()} is a LEAKED secret (incident {date}): rotate it first "

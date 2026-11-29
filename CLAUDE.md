@@ -39,6 +39,11 @@
 - Production refuses to start while a configured secret matches `security/leaked_fingerprints.json`
   (`app.core.startup`). Incident 2026-11-28 is OPEN (owner's decision: rotate at the end of the
   project); in dev it only logs a warning.
+- Isolated browsers: set `BROWSER_LAUNCHER_URL`/`BROWSER_LAUNCHER_TOKEN` and both adapters attach to
+  per-run browsers in the `browser` container (CDP via the launcher proxy). Verify with
+  `docker compose --profile isolated run --rm isolation-check`. Without it, Chromium runs locally (dev).
+  `.dockerignore` keeps `.env`/sessions out of images; `security/` MUST be in the app image
+  (production fails closed without the leak registry).
 - The threat model, incident runbooks and incident log are in `SECURITY.md`. Keep its
   `[done]/[planned]/[residual]` tags current.
 
@@ -206,7 +211,9 @@
   input validation, `app/bot/access.py`) is done. Its code waits for the owner to set
   `ADMIN_USER_IDS` in `.env` (done; owner verified the ID). Part 1 (gitleaks hook + history scan,
   key ring) is done. Part 3 (prompt injection: fenced untrusted text, strict intent schema,
-  agent claims cross-checked against the page) is done. Next: 4, 6, 7.
+  agent claims cross-checked against the page) is done. Part 4 (isolated browser container +
+  launcher with a CDP proxy, `app/browser_launcher`, `app/adapters/remote_browser.py`, compose
+  profile `isolated`, internal network with no internet) is done. Next: 6, 7.
 - [ ] Phase 7: DB persistence, idempotency, audit log
 - [ ] Phase 8: full Dockerization
 
