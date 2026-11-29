@@ -9,7 +9,6 @@ Routing order for a text message (per-user lock keeps replies in order):
 import asyncio
 import contextlib
 import logging
-from collections import defaultdict
 
 from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandStart
@@ -23,7 +22,6 @@ from app.bot.texts import services_list, t
 log = logging.getLogger(__name__)
 router = Router(name="main")
 
-_user_locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
 _user_langs: dict[int, str] = {}
 PROGRESS_AFTER_SECONDS = 3.0
 
@@ -85,7 +83,7 @@ async def cmd_status(message: Message, coordinator: BookingCoordinator) -> None:
 @router.message(Command("cancel"))
 async def cmd_cancel(message: Message, coordinator: BookingCoordinator) -> None:
     uid, lang = message.from_user.id, user_lang(message)
-    async with _user_locks[uid]:
+    async with coordinator.user_lock(uid):
         n = await coordinator.cancel_all(uid)
         ctx = coordinator.conversations.get(uid)
         ctx.intent, ctx.pending, ctx.finalized = None, None, False
@@ -105,7 +103,7 @@ async def cmd_reset(message: Message, coordinator: BookingCoordinator) -> None:
 async def on_text(message: Message, bot: Bot, coordinator: BookingCoordinator) -> None:
     uid, chat_id = message.from_user.id, message.chat.id
     # One lock per user: replies stay in the same order as the user's messages.
-    async with _user_locks[uid]:
+    async with coordinator.user_lock(uid):
         if coordinator.has_login(uid):
             # Possibly a password: never detect language from it, never log or store it.
             await coordinator.handle_login_input(uid, chat_id, message.message_id, message.text)
@@ -159,7 +157,7 @@ async def on_text(message: Message, bot: Bot, coordinator: BookingCoordinator) -
 async def on_button(cb: CallbackQuery, bot: Bot, coordinator: BookingCoordinator) -> None:
     uid, lang = cb.from_user.id, user_lang(cb)
     chat_id = cb.message.chat.id if cb.message else uid
-    async with _user_locks[uid]:
+    async with coordinator.user_lock(uid):
         if not await coordinator.button_is_current(uid, cb.data):
             await cb.answer(t(lang, "btn_expired"), show_alert=False)
             return

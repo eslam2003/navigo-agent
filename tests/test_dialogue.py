@@ -196,14 +196,13 @@ async def test_monitor_requested_upfront_is_in_summary():
     assert ctx.effect == "start_booking" and ctx.intent.monitor_if_none
 
 
-async def test_monitor_offer_yes_saves_request_without_claiming_it_runs():
+async def test_monitor_offer_yes_starts_monitoring():
     ctx = ConversationContext()
     await finalize_passport(ctx, passport_llm())
     ctx.pending = "offer_monitor"  # set by the bot layer when no slots were found
     r = await respond(ctx, "اه", None, TODAY)
     assert ctx.effect == "monitor_request" and ctx.intent.monitor_if_none
-    assert "محفوظ" in r[0] and "سجّلتك" not in r[0]
-    assert "تتفعّل" in r[0]
+    assert r == [T["ar"]["monitor_saved"]] and "هراقبلك" in r[0]
 
 
 async def test_heuristic_multi_turn_when_llm_down():
@@ -296,6 +295,10 @@ async def test_handler_keeps_message_order_and_shows_progress(monkeypatch):
 
     class FakeCoordinator:
         conversations = ConversationStore()
+        _lock = asyncio.Lock()
+
+        def user_lock(self, uid):
+            return self._lock
 
         def has_login(self, uid):
             return False

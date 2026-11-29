@@ -1,11 +1,15 @@
 """Bot entrypoint (long polling). Run: uv run python -m app.bot.main
 
-Needs the mock site running: uv run uvicorn mock_site.main:app --port 8001
+Needs: mock site (uvicorn mock_site.main:app --port 8001), Redis, and for monitoring the Celery
+worker + beat (see README).
 """
 
 import asyncio
+import contextlib
 import logging
 
+import redis
+import redis.asyncio as aioredis
 from aiogram import Bot, Dispatcher
 from aiogram.types import BotCommand, BotCommandScopeDefault
 
@@ -13,13 +17,14 @@ from app.adapters.registry import AdapterRegistry
 from app.adapters.session_store import SessionStore
 from app.agent.conversation import ConversationStore
 from app.agent.graph import GraphDeps
-from app.agent.requests import BookingLedger, RequestStore
+from app.agent.requests import BookingLedger, RedisRequestStore
 from app.agent.runner import BookingRunner
 from app.bot.booking import BookingCoordinator
 from app.bot.handlers import router
 from app.bot.notifier import TelegramNotifier
 from app.core.config import get_settings
 from app.core.logging import setup_logging
+from app.workers.events import consume_events
 
 log = logging.getLogger(__name__)
 
@@ -32,11 +37,11 @@ COMMANDS = {
 
 
 def build_coordinator(bot: Bot) -> BookingCoordinator:
+    s = get_settings()
     registry = AdapterRegistry(SessionStore())
     runner = BookingRunner(GraphDeps(registry, BookingLedger()))
-    return BookingCoordinator(
-        runner, registry, RequestStore(), ConversationStore(), TelegramNotifier(bot)
-    )
+    store = RedisRequestStore(redis.Redis.from_url(s.redis_url, decode_responses=True))
+    return BookingCoordinator(runner, registry, store, ConversationStore(), TelegramNotifier(bot))
 
 
 def build_dispatcher(coordinator: BookingCoordinator) -> Dispatcher:
@@ -61,8 +66,22 @@ async def main() -> None:
     bot = Bot(settings.telegram_bot_token.get_secret_value())
     await set_commands(bot)
     me = await bot.get_me()
-    log.info("starting polling as @%s", me.username)
-    await build_dispatcher(build_coordinator(bot)).start_polling(bot)
+    coordinator = build_coordinator(bot)
+    events_redis = aioredis.Redis.from_url(settings.redis_url, decode_responses=True)
+    consumer = asyncio.create_task(consume_events(events_redis, coordinator.handle_event))
+    log.info(
+        "starting polling as @%s (env=%s, monitor interval=%ss)",
+        me.username,
+        settings.app_env,
+        settings.monitor_interval_seconds,
+    )
+    try:
+        await build_dispatcher(coordinator).start_polling(bot)
+    finally:
+        consumer.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await consumer
+        await events_redis.aclose()
 
 
 if __name__ == "__main__":

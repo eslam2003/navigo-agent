@@ -1,11 +1,15 @@
-"""Booking requests and the booking idempotency ledger.
+"""Booking requests (shared by the bot and the monitoring worker) and the booking ledger.
 
-In-memory for now; Phase 7 moves both to Postgres with the same interface.
+- RequestStore: in-memory (tests / single process).
+- RedisRequestStore: shared between the bot process and Celery workers.
+Both store requests as JSON, so they behave identically (no shared mutable objects): callers
+must persist changes with `update()` / `update_if()`. Phase 7 moves durable records to Postgres.
 """
 
+import json
 import secrets
 import threading
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 
 from app.agent.intent import BookingIntent
@@ -18,6 +22,7 @@ ACTIVE_STATUSES = {
     "monitoring_pending",
     "monitoring",
 }
+MONITORING_STATUSES = {"monitoring_pending", "monitoring"}
 TERMINAL_STATUSES = {"booked", "cancelled", "failed", "no_slots"}
 
 
@@ -28,12 +33,38 @@ class BookingRequest:
     intent: BookingIntent
     status: str = "searching"
     created_at: datetime = field(default_factory=datetime.now)
-    task_id: str | None = None
     booking_ref: str | None = None
+    # where/how to talk to the user (the worker notifies through the bot)
+    chat_id: int | None = None
+    lang: str = "ar"
+    full_name: str = ""
+    # graph run counter: every (re)start of the flow uses a fresh LangGraph thread
+    run: int = 0
+    # monitoring
+    next_check_at: float | None = None
+    last_checked_at: float | None = None
+    failures: int = 0
+
+    @property
+    def task_id(self) -> str:
+        return f"{self.id}-{self.run}"
 
     @property
     def active(self) -> bool:
         return self.status in ACTIVE_STATUSES
+
+    def to_json(self) -> str:
+        d = asdict(self)
+        d["intent"] = self.intent.model_dump(mode="json")
+        d["created_at"] = self.created_at.isoformat()
+        return json.dumps(d)
+
+    @classmethod
+    def from_json(cls, raw: str | bytes) -> "BookingRequest":
+        d = json.loads(raw)
+        d["intent"] = BookingIntent.model_validate(d["intent"])
+        d["created_at"] = datetime.fromisoformat(d["created_at"])
+        return cls(**d)
 
 
 def request_key(user_id: int, i: BookingIntent) -> tuple:
@@ -42,23 +73,63 @@ def request_key(user_id: int, i: BookingIntent) -> tuple:
 
 
 class RequestStore:
-    def __init__(self):
-        self._by_id: dict[str, BookingRequest] = {}
-        self._lock = threading.Lock()
+    """In-memory implementation. Subclasses override the storage primitives only."""
 
-    def create_or_get(self, user_id: int, intent: BookingIntent) -> tuple[BookingRequest, bool]:
-        key = request_key(user_id, intent)
-        with self._lock:
-            for r in self._by_id.values():
-                if r.active and request_key(r.user_id, r.intent) == key:
-                    if intent.monitor_if_none and not r.intent.monitor_if_none:
-                        r.intent.monitor_if_none = True
-                    return r, False
+    def __init__(self):
+        self._data: dict[str, str] = {}
+        self._mutex = threading.RLock()
+
+    # ---------------------------------------------------------------- primitives
+
+    def _read(self, request_id: str) -> str | None:
+        return self._data.get(request_id)
+
+    def _write(self, req: BookingRequest) -> None:
+        self._data[req.id] = req.to_json()
+
+    def _all_raw(self) -> list[str]:
+        return list(self._data.values())
+
+    def _user_lock(self, user_id: int):
+        return self._mutex
+
+    def _request_lock(self, request_id: str):
+        return self._mutex
+
+    # ---------------------------------------------------------------- API
+
+    def get(self, request_id: str) -> BookingRequest | None:
+        raw = self._read(request_id)
+        return BookingRequest.from_json(raw) if raw else None
+
+    def all(self) -> list[BookingRequest]:
+        return [BookingRequest.from_json(r) for r in self._all_raw()]
+
+    def create_or_get(
+        self,
+        user_id: int,
+        intent: BookingIntent,
+        *,
+        chat_id: int | None = None,
+        lang: str = "ar",
+        full_name: str = "",
+    ) -> tuple[BookingRequest, bool]:
+        with self._user_lock(user_id):
+            existing = self.find_active(user_id, intent)
+            if existing is not None:
+                if intent.monitor_if_none and not existing.intent.monitor_if_none:
+                    intent2 = existing.intent.model_copy(update={"monitor_if_none": True})
+                    existing = self.update(existing.id, intent=intent2) or existing
+                return existing, False
             req = BookingRequest(
-                id=secrets.token_hex(4), user_id=user_id, intent=intent.model_copy()
+                id=secrets.token_hex(4),
+                user_id=user_id,
+                intent=intent.model_copy(),
+                chat_id=chat_id,
+                lang=lang,
+                full_name=full_name,
             )
-            req.task_id = req.id
-            self._by_id[req.id] = req
+            self._write(req)
             return req, True
 
     def find_active(self, user_id: int, intent: BookingIntent) -> BookingRequest | None:
@@ -66,30 +137,70 @@ class RequestStore:
         return next(
             (
                 r
-                for r in self._by_id.values()
-                if r.active and request_key(r.user_id, r.intent) == key
+                for r in self.all()
+                if r.user_id == user_id and r.active and request_key(r.user_id, r.intent) == key
             ),
             None,
         )
 
-    def get(self, request_id: str) -> BookingRequest | None:
-        return self._by_id.get(request_id)
-
     def update(self, request_id: str, **fields) -> BookingRequest | None:
-        req = self._by_id.get(request_id)
-        if req:
+        return self.update_if(request_id, None, **fields)
+
+    def update_if(
+        self, request_id: str, allowed_statuses: set[str] | None, **fields
+    ) -> BookingRequest | None:
+        """Apply `fields` only if the current status is in `allowed_statuses` (None = any).
+        Returns the updated request, or None if missing / status changed meanwhile."""
+        with self._request_lock(request_id):
+            req = self.get(request_id)
+            if req is None or (allowed_statuses is not None and req.status not in allowed_statuses):
+                return None
             for k, v in fields.items():
                 setattr(req, k, v)
-        return req
+            self._write(req)
+            return req
 
     def active(self, user_id: int) -> list[BookingRequest]:
         return sorted(
-            (r for r in self._by_id.values() if r.user_id == user_id and r.active),
+            (r for r in self.all() if r.user_id == user_id and r.active),
             key=lambda r: r.created_at,
         )
 
-    def with_status(self, status: str) -> list[BookingRequest]:
-        return [r for r in self._by_id.values() if r.status == status]
+    def with_status(self, *statuses: str) -> list[BookingRequest]:
+        return [r for r in self.all() if r.status in statuses]
+
+
+class RedisRequestStore(RequestStore):
+    """Shared store for the bot and Celery workers (sync redis client; local Redis is fast)."""
+
+    def __init__(self, redis_client, prefix: str = "navigo:"):
+        super().__init__()
+        self.r = redis_client
+        self.prefix = prefix
+
+    def _key(self, request_id: str) -> str:
+        return f"{self.prefix}req:{request_id}"
+
+    def _read(self, request_id: str) -> str | None:
+        return self.r.get(self._key(request_id))
+
+    def _write(self, req: BookingRequest) -> None:
+        pipe = self.r.pipeline()
+        pipe.set(self._key(req.id), req.to_json())
+        pipe.sadd(f"{self.prefix}reqs", req.id)
+        pipe.execute()
+
+    def _all_raw(self) -> list[str]:
+        ids = sorted(self.r.smembers(f"{self.prefix}reqs"))
+        if not ids:
+            return []
+        return [raw for raw in self.r.mget([self._key(i) for i in ids]) if raw]
+
+    def _user_lock(self, user_id: int):
+        return self.r.lock(f"{self.prefix}lock:user:{user_id}", timeout=10, blocking_timeout=10)
+
+    def _request_lock(self, request_id: str):
+        return self.r.lock(f"{self.prefix}lock:req:{request_id}", timeout=10, blocking_timeout=10)
 
 
 def booking_key(user_id: int, service: str, slot_id: str) -> str:

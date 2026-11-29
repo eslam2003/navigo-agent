@@ -58,9 +58,29 @@
   `Notifier` protocol, and `app/bot/notifier.py` provides the aiogram implementation.
 - Finalization is idempotent: `RequestStore.create_or_get` dedupes an active request with the
   same `(user, site, service, dates, time)`.
-- Monitoring isn't live yet. Requests wait in status `monitoring_pending`, and Phase 5 must pick
-  them up automatically. User texts must say "saved, monitoring starts once enabled", never
-  "you're registered in monitoring".
+- Requests that need monitoring get status `monitoring_pending`. The worker picks them up
+  automatically (Phase 5).
+
+## Monitoring (Phase 5)
+- `RedisRequestStore` is the request store shared by the bot and the Celery workers. Changes go
+  through `update()`, or through `update_if(id, allowed_statuses, …)` when another process may
+  race. Never mutate a `BookingRequest` you got from the store and expect it to persist.
+- `app/workers/monitor.py` holds `MonitorService`:
+  - `due()` promotes `monitoring_pending` to `monitoring` and returns requests whose
+    `next_check_at` has passed.
+  - `check_request` opens a headless adapter with the encrypted session, checks it once, then
+    closes it.
+- Scheduling: `next_delay()` = interval × 2^failures, capped, plus 0–20% jitter. It is never
+  below `Settings.monitor_interval_seconds`, which has a floor of 300 s outside `APP_ENV=local`.
+- The worker never books. It publishes `slot_found` or `login_needed` to the Redis list
+  `navigo:events`. The bot (`consume_events`, then `coordinator.handle_event`, under the user
+  lock) re-runs the flow with a new LangGraph thread (`request.run += 1`, `task_id` =
+  `{id}-{run}`). Inline buttons carry the **request id**, not the task id.
+- `celery_app.py`: beat runs `scan_monitoring` every `max(5, min(30, interval/6))` seconds. A
+  Redis lock prevents overlapping scans.
+- Known limitation until Phase 7: the LangGraph checkpointer and the booking ledger live in
+  memory in the bot process. If the bot restarts, any confirmation that is still waiting is lost;
+  the request stays in Redis.
 - Language: the first contact uses Telegram `language_code`. After that the bot follows the
   language the user writes in. Commands are localized.
 
@@ -85,7 +105,12 @@
 
 ## Status
 - [x] Phase 0: scaffolding, secrets, env, docker-compose
-- [x] Phase 1: mock_site (`uv run uvicorn mock_site.main:app --port 8001`, admin token `admin`)
+- [x] Phase 1: mock_site (`uv run uvicorn mock_site.main:app --port 8001`)
+  - The admin API exists only when `APP_ENV=local`; otherwise it returns 404. It requires the
+    `X-Admin-Token` header, whose value is `ADMIN_TOKEN` in `.env`. Tests use
+    `test-admin-token` (see `tests/conftest.py`).
+  - Raw site strings never reach the user. Adapters parse what is needed (for example
+    `parse_money`) and the texts in `app/bot/texts.py` render it.
 - [x] Phase 2: bot and Gemini intent parsing (`uv run python -m app.bot.main`)
   - Conversation memory per user (30 min, `app/agent/conversation.py`). Dialogue logic lives
     in `app/bot/dialogue.py`. All texts are in `app/bot/texts.py`: Egyptian Arabic, never MSA,
@@ -94,7 +119,7 @@
 - [x] Phase 4: LangGraph flow with confirmation buttons, chat login, idempotent requests
   - In-memory stores (requests, ledger, checkpointer, conversations) move to Postgres in
     Phase 7.
-- [ ] Phase 5: Celery monitoring
+- [x] Phase 5: Celery monitoring (worker + beat, Redis-shared requests, worker→bot events)
 - [ ] Phase 6: browser-use adapter
 - [ ] Phase 7: DB persistence, idempotency, audit log
 - [ ] Phase 8: full Dockerization

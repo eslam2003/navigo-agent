@@ -9,7 +9,9 @@ Password handling (ChatCredentialProvider, testing only):
 - only the encrypted storage_state is persisted (SessionStore).
 """
 
+import asyncio
 import logging
+from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -59,8 +61,8 @@ BUTTONS = {
 }
 
 
-def callback_data(task_id: str, action: str) -> str:
-    return f"bk:{task_id}:{action}"
+def callback_data(request_id: str, action: str) -> str:
+    return f"bk:{request_id}:{action}"
 
 
 def parse_callback(data: str) -> tuple[str, str] | None:
@@ -98,27 +100,70 @@ class BookingCoordinator:
         self.provider_factory = provider_factory
         self.logins: dict[int, LoginSession] = {}
         self._warned: set[int] = set()
+        self._user_locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+    def user_lock(self, user_id: int) -> asyncio.Lock:
+        """One lock per user, shared by chat handlers and monitoring events: keeps order."""
+        return self._user_locks[user_id]
 
     # ------------------------------------------------------------------ entry points
 
     async def start_request(
         self, user_id: int, chat_id: int, intent: BookingIntent, full_name: str, lang: str
     ) -> BookingRequest:
-        req, created = self.requests.create_or_get(user_id, intent)
+        req, created = self.requests.create_or_get(
+            user_id, intent, chat_id=chat_id, lang=lang, full_name=full_name
+        )
         self.conversations.get(user_id).request_id = req.id
         if not created:
             await self.notifier.send(
                 chat_id, t(lang, "already_active", status=self.status_text(user_id, lang))
             )
             return req
+        await self._run_flow(req, chat_id, lang)
+        return req
+
+    async def _run_flow(self, req: BookingRequest, chat_id: int, lang: str) -> None:
         try:
-            out = await self.runner.start(req.task_id, user_id, req.intent, full_name)
+            out = await self.runner.start(req.task_id, req.user_id, req.intent, req.full_name)
         except Exception:
             log.exception("booking flow crashed for request %s", req.id)
             await self._fail(req, chat_id, lang)
-            return req
+            return
         await self._render(req, chat_id, lang, out)
-        return req
+
+    async def handle_event(self, event: dict) -> None:
+        """Entry point for the event consumer: serialize with the user's chat messages."""
+        req = self.requests.get(event.get("request_id", ""))
+        if req is None:
+            return
+        async with self.user_lock(req.user_id):
+            await self.on_monitor_event(event)
+
+    async def on_monitor_event(self, event: dict) -> None:
+        """Events published by the monitoring worker (slot_found / login_needed)."""
+        req = self.requests.get(event.get("request_id", ""))
+        if req is None or req.chat_id is None:
+            return
+        lang, chat_id = req.lang, req.chat_id
+        kind = event.get("type")
+        # Only act if the worker's view still holds (the user may have cancelled meanwhile).
+        req = self.requests.update_if(
+            req.id, {"searching", "awaiting_login"}, run=req.run + 1, status="searching"
+        )
+        if req is None:
+            return
+        if kind == "slot_found":
+            await self.notifier.send(
+                chat_id, t(lang, "slot_found_notice", service=service_text(req.intent, lang))
+            )
+        elif kind == "login_needed":
+            await self.notifier.send(
+                chat_id, t(lang, "login_needed_notice", site=SITES[req.intent.site].name)
+            )
+        else:
+            return
+        await self._run_flow(req, chat_id, lang)
 
     async def on_button(self, user_id: int, chat_id: int, data: str, lang: str) -> str:
         """Handle an inline button press; returns the short callback answer text."""
@@ -176,12 +221,13 @@ class BookingCoordinator:
     async def mark_monitoring(self, user_id: int) -> None:
         ctx = self.conversations.get(user_id)
         req = self.requests.get(ctx.request_id) if ctx.request_id else None
-        if req is not None:
-            req.intent.monitor_if_none = True
-            self.requests.update(req.id, status="monitoring_pending")
-        elif ctx.intent is not None:
+        if req is None and ctx.intent is not None:
             req, _ = self.requests.create_or_get(user_id, ctx.intent)
-            self.requests.update(req.id, status="monitoring_pending")
+        if req is not None:
+            intent = req.intent.model_copy(update={"monitor_if_none": True})
+            self.requests.update(
+                req.id, intent=intent, status="monitoring_pending", next_check_at=None, failures=0
+            )
 
     async def cancel_all(self, user_id: int) -> int:
         n = 0
@@ -243,8 +289,8 @@ class BookingCoordinator:
                     chat_id,
                     payment_question(w.get("amount"), w.get("currency"), lang),
                     [[
-                        (t(lang, "btn_pay"), callback_data(req.task_id, "pay")),
-                        (t(lang, "btn_nopay"), callback_data(req.task_id, "nopay")),
+                        (t(lang, "btn_pay"), callback_data(req.id, "pay")),
+                        (t(lang, "btn_nopay"), callback_data(req.id, "nopay")),
                     ]],
                 )  # fmt: skip
             return
@@ -268,7 +314,10 @@ class BookingCoordinator:
                     ),
                 )
         elif status == "monitoring_pending":
-            self.requests.update(req.id, status="monitoring_pending")
+            # the monitoring worker picks this up automatically
+            self.requests.update(
+                req.id, status="monitoring_pending", next_check_at=None, failures=0
+            )
             await self.notifier.send(chat_id, t(lang, "monitoring_saved_auto"))
         elif status == "no_slots":
             self.requests.update(req.id, status="no_slots")
@@ -297,10 +346,10 @@ class BookingCoordinator:
             t(lang, "slot_offer", service=service_text(req.intent, lang), when=when),
             [
                 [
-                    (t(lang, "btn_confirm"), callback_data(req.task_id, "confirm")),
-                    (t(lang, "btn_reject"), callback_data(req.task_id, "reject")),
+                    (t(lang, "btn_confirm"), callback_data(req.id, "confirm")),
+                    (t(lang, "btn_reject"), callback_data(req.id, "reject")),
                 ],
-                [(t(lang, "btn_keep"), callback_data(req.task_id, "keep"))],
+                [(t(lang, "btn_keep"), callback_data(req.id, "keep"))],
             ],
         )
 

@@ -98,7 +98,7 @@ async def test_full_chat_login_and_booking(make, caplog, tmp_path):
     assert offer["text"].startswith("لقيت ميعاد") and offer["buttons"]
     assert coord.requests.get(req.id).status == "awaiting_confirmation"
 
-    await coord.on_button(1, 1, callback_data(req.task_id, "confirm"), "ar")
+    await coord.on_button(1, 1, callback_data(req.id, "confirm"), "ar")
     assert notifier.last()["text"].startswith("تم الحجز ✅")
     assert coord.requests.get(req.id).status == "booked"
     assert site.book_calls == 1
@@ -161,7 +161,7 @@ async def test_double_button_press_books_once(make):
     coord, notifier, site, sessions = make()
     sessions.save(1, "mock", {"ok": True})
     req = await coord.start_request(1, 1, intent(), "D", "ar")
-    data = callback_data(req.task_id, "confirm")
+    data = callback_data(req.id, "confirm")
     assert await coord.button_is_current(1, data)
     await coord.on_button(1, 1, data, "ar")
     assert not await coord.button_is_current(1, data)
@@ -173,10 +173,7 @@ async def test_other_users_button_is_rejected(make):
     coord, notifier, site, sessions = make()
     sessions.save(1, "mock", {"ok": True})
     req = await coord.start_request(1, 1, intent(), "D", "ar")
-    assert (
-        await coord.on_button(2, 2, callback_data(req.task_id, "confirm"), "ar")
-        == AR["btn_expired"]
-    )
+    assert await coord.on_button(2, 2, callback_data(req.id, "confirm"), "ar") == AR["btn_expired"]
     assert site.book_calls == 0
 
 
@@ -184,10 +181,10 @@ async def test_paid_service_payment_buttons(make):
     coord, notifier, site, sessions = make()
     sessions.save(1, "mock", {"ok": True})
     req = await coord.start_request(1, 1, intent(service="visa"), "D", "ar")
-    await coord.on_button(1, 1, callback_data(req.task_id, "confirm"), "ar")
+    await coord.on_button(1, 1, callback_data(req.id, "confirm"), "ar")
     assert notifier.last()["text"].startswith("⚠️ الخدمة دي ليها رسوم 150 جنيه. توافق على الدفع؟")
     assert site.book_calls == 0
-    await coord.on_button(1, 1, callback_data(req.task_id, "pay"), "ar")
+    await coord.on_button(1, 1, callback_data(req.id, "pay"), "ar")
     assert notifier.last()["text"].startswith("تم الحجز ✅") and site.book_calls == 1
 
 

@@ -27,12 +27,31 @@ docker compose ps               # both should be "healthy"
 
 ## Run (local)
 
-Use two terminals:
+Postgres and Redis must be up (`docker compose up -d postgres redis`). Then open four
+terminals in the project folder:
 
 ```powershell
-uv run uvicorn mock_site.main:app --port 8001   # 1) mock booking site
-uv run python -m app.bot.main                   # 2) Telegram bot (long polling)
+uv run uvicorn mock_site.main:app --port 8001                          # 1) mock booking site
+uv run python -m app.bot.main                                          # 2) Telegram bot
+uv run celery -A app.workers.celery_app worker --pool=solo --loglevel=info   # 3) monitor worker
+uv run celery -A app.workers.celery_app beat --loglevel=info                 # 4) scheduler
 ```
+
+`--pool=solo` is required on Windows. Only one bot instance may poll at a time.
+
+### Monitoring
+
+- Requests that found no slots, and where the user wants monitoring, are saved with status
+  `monitoring_pending`. Beat runs a scan every few seconds, and the worker picks those requests
+  up automatically.
+- Each request is checked at most once per effective interval, plus 0–20% jitter. Errors back
+  off exponentially, up to `monitor_max_backoff_seconds`.
+- `MONITOR_MIN_INTERVAL_SECONDS` sets the interval. Outside `APP_ENV=local` it can never go
+  below 300 s. In local mode the floor is 10 s, and `.env` uses 30 s for quick testing.
+- The worker only **looks** for slots. When one appears, it publishes a `slot_found` event to
+  Redis. The bot then sends a notification and re-runs the normal flow: it offers the slot with
+  [Confirm] [Reject] [Keep searching], and books only after Confirm.
+- If the saved session has expired, the bot asks the user to log in again and then continues.
 
 Mock site test account: `demo` / `demo123`. The OTP is printed in the mock site log.
 

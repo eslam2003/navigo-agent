@@ -34,9 +34,10 @@ T = {
         ),
         "closing": "العفو 🙏 لو احتجت أي حاجة تانية قولّي.",
         "already_active": "الطلب ده شغال بالفعل 👍 مش هكرره.\n{status}",
-        "monitor_saved": (
-            "تمام، طلبك محفوظ 👍 المراقبة لسه بتتجهّز، وأول ما تتفعّل هتبدأ تلقائي على طلبك "
-            "وأبلّغك أول ما ميعاد يفضى."
+        "monitor_saved": "تمام 👍 هراقبلك المواعيد وأبلّغك أول ما ميعاد مناسب يفضى.",
+        "slot_found_notice": "🔔 ظهر ميعاد جديد لطلب {service}! ثانية واحدة أجهّزهولك…",
+        "login_needed_notice": (
+            "⚠️ الدخول بتاعك على {site} خلص، فوقفت المراقبة مؤقتاً.\nمحتاج تسجّل دخول تاني عشان أكمّل."
         ),
         "no_monitor": "ماشي، مش هراقب. لو احتجت حاجة قولّي.",
         "what_to_change": "ماشي، قولّي أغيّر إيه بالظبط؟ (الخدمة، اليوم، ولا الوقت)",
@@ -45,14 +46,14 @@ T = {
         "status_head": "طلباتك الشغالة:",
         "status_item": "{n}) {service} — {date}{time}\n   المراقبة: {monitor}\n   الحالة: {state}",
         "status_draft": "وعندك طلب لسه ما أكّدتوش:\n{summary}",
-        "mon_pending": "مطلوبة (هتبدأ تلقائي أول ما تتفعّل)",
-        "mon_on": "شغالة",
+        "mon_pending": "هتبدأ حالاً",
+        "mon_on": "شغالة 👀",
         "mon_off": "لأ",
         "st_searching": "بدوّر على مواعيد",
         "st_awaiting_login": "مستني تسجيل الدخول",
         "st_awaiting_confirmation": "لقيت ميعاد ومستني تأكيدك",
         "st_awaiting_payment": "مستني موافقتك على الدفع",
-        "st_monitoring_pending": "محفوظ ومستني المراقبة تتفعّل",
+        "st_monitoring_pending": "محفوظ، والمراقبة هتبدأ حالاً",
         "st_monitoring": "براقب المواعيد",
         "cancelled": "تمام، لغيت الطلب. لو عايز حاجة تانية قولّي.",
         "nothing_to_cancel": "مفيش طلبات شغالة ألغيها.",
@@ -94,12 +95,10 @@ T = {
         "booked_dup": "الميعاد ده محجوز لك بالفعل ✅ رقم الحجز: {ref}",
         "no_slots_offer": (
             "مفيش مواعيد متاحة دلوقتي للطلب ده 😕\n"
-            "تحب أحفظ طلبك؟ أول ما المراقبة تتفعّل هتبدأ تلقائي وأبلّغك أول ما ميعاد يفضى. "
-            "(اه / لا)"
+            "تحب أراقبلك المواعيد وأبلّغك أول ما ميعاد يفضى؟ (اه / لا)"
         ),
         "monitoring_saved_auto": (
-            "مفيش مواعيد مناسبة دلوقتي. طلبك محفوظ 👍 والمراقبة هتبدأ تلقائي أول ما تتفعّل، "
-            "وهبلّغك أول ما ميعاد يفضى."
+            "مفيش مواعيد مناسبة دلوقتي. طلبك محفوظ وهراقبلك المواعيد 👀 وهبلّغك أول ما ميعاد يفضى."
         ),
         "rejected": "تمام، مش هحجز الميعاد ده. لو عايز حاجة تانية قولّي.",
         "payment_declined": "تمام، لغيت الحجز ومدفعتش أي حاجة.",
@@ -133,9 +132,11 @@ T = {
         ),
         "closing": "You're welcome 🙏 Tell me if you need anything else.",
         "already_active": "That request is already in progress 👍 I won't duplicate it.\n{status}",
-        "monitor_saved": (
-            "Done, your request is saved 👍 Monitoring is still being set up; once it's enabled it "
-            "will start automatically and notify you when a slot opens."
+        "monitor_saved": "Done 👍 I'll monitor slots and notify you as soon as one opens.",
+        "slot_found_notice": "🔔 A new slot appeared for {service}! One moment…",
+        "login_needed_notice": (
+            "⚠️ Your login on {site} expired, so monitoring is paused.\n"
+            "Please log in again so I can continue."
         ),
         "no_monitor": "OK, no monitoring. Just tell me if you need anything.",
         "what_to_change": "OK, what should I change? (service, day, or time)",
@@ -148,14 +149,14 @@ T = {
             "{n}) {service} — {date}{time}\n   Monitoring: {monitor}\n   Status: {state}"
         ),
         "status_draft": "And a request you haven't confirmed yet:\n{summary}",
-        "mon_pending": "requested (starts automatically once enabled)",
+        "mon_pending": "starting now",
         "mon_on": "running",
         "mon_off": "no",
         "st_searching": "looking for slots",
         "st_awaiting_login": "waiting for login",
         "st_awaiting_confirmation": "found a slot, waiting for your confirmation",
         "st_awaiting_payment": "waiting for your payment approval",
-        "st_monitoring_pending": "saved, waiting for monitoring to be enabled",
+        "st_monitoring_pending": "saved, monitoring starts now",
         "st_monitoring": "monitoring slots",
         "cancelled": "OK, request cancelled.",
         "nothing_to_cancel": "You have no active requests to cancel.",
@@ -197,12 +198,12 @@ T = {
         "booked": "Booked ✅\nReference: {ref}\n{service}\n📅 {when}",
         "booked_dup": "This slot is already booked for you ✅ Reference: {ref}",
         "no_slots_offer": (
-            "No slots available right now 😕\nShall I save your request? Once monitoring is "
-            "enabled it will start automatically and notify you. (yes / no)"
+            "No slots available right now 😕\n"
+            "Want me to monitor and notify you as soon as one opens? (yes / no)"
         ),
         "monitoring_saved_auto": (
-            "No matching slots right now. Your request is saved 👍 Monitoring will start "
-            "automatically once enabled, and I'll notify you when a slot opens."
+            "No matching slots right now. Your request is saved and I'm monitoring slots 👀 "
+            "I'll notify you as soon as one opens."
         ),
         "rejected": "OK, I won't book that slot. Tell me if you need anything else.",
         "payment_declined": "OK, booking cancelled and nothing was paid.",
