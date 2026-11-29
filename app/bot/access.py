@@ -20,10 +20,10 @@ from aiogram import BaseMiddleware
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from app.bot.texts import t
+from app.core.audit import audit
 from app.core.config import get_settings
 
 log = logging.getLogger(__name__)
-audit = logging.getLogger("navigo.audit")  # persisted to the audit table in Phase 7 (P6)
 
 REFUSAL_EVERY = 600.0  # seconds between refusals to the same stranger
 ADMIN_PING_EVERY = 24 * 3600.0  # one approval request per stranger per day
@@ -173,7 +173,7 @@ class AccessMiddleware(BaseMiddleware):
             return None
         lang = self._known_lang(uid, user, data)
         if not self.bucket.allow(uid):
-            audit.info("event=rate_limited user=%s", uid)
+            audit("rate_limited", user=uid)
             if isinstance(event, CallbackQuery):
                 await event.answer("⏳")
             elif self._due(self._slowed, uid, 30.0):
@@ -181,7 +181,7 @@ class AccessMiddleware(BaseMiddleware):
             return None
         text = getattr(event, "text", None)
         if isinstance(event, Message) and text and len(text) > self.max_chars:
-            audit.info("event=input_rejected user=%s reason=too_long len=%d", uid, len(text))
+            audit("input_rejected", user=uid, reason="too_long", length=len(text))
             await event.answer(t(lang, "too_long", max=self.max_chars))
             return None
         return await handler(event, data)
@@ -196,7 +196,7 @@ class AccessMiddleware(BaseMiddleware):
     async def _deny(self, event, user, data) -> None:
         uid = user.id
         # Only the id: no name, no message text (a stranger's data is not ours to keep).
-        audit.warning("event=access_denied user=%s kind=%s", uid, type(event).__name__)
+        audit("access_denied", user=uid, kind=type(event).__name__)
         lang = stranger_lang(user)
         if isinstance(event, CallbackQuery):
             await event.answer(t(lang, "access_denied_short"), show_alert=False)

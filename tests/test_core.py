@@ -1,5 +1,7 @@
 import logging
 
+import pytest
+
 from app.core.config import Settings
 from app.core.logging import RedactingFilter, redact
 
@@ -44,3 +46,46 @@ def test_settings_urls_are_secret():
 
     s = Settings(redis_url="redis://:pw123456@localhost:6379/0")
     assert "pw123456" not in repr(s) and "pw123456" not in str(s.redis_url)
+
+
+@pytest.mark.parametrize(
+    ("raw", "secret"),
+    [
+        ("login password=Sup3rS3cret! user=demo", "Sup3rS3cret!"),
+        ('{"password": "Sup3rS3cret!", "user": "demo"}', "Sup3rS3cret!"),
+        ("MOCK OTP for demo: 149442", "149442"),
+        ("your one-time code is 8812", "8812"),
+        ("otp=553311&next=/", "553311"),
+        ("Cookie: mb_session=Zx9_abcDEFghiJKL123", "Zx9_abcDEFghiJKL123"),
+        ("set-cookie: mb_session=Zx9_abcDEFghiJKL123; Path=/", "Zx9_abcDEFghiJKL123"),
+        ('{"name": "mb_session", "value": "Zx9_abcDEFghiJKL123"}', "Zx9_abcDEFghiJKL123"),
+        ("blob gAAAAABnFakeFernetTokenFakeFernetToken1234567890", "FakeFernetToken"),
+        ("Authorization: Bearer abcdefghijklmnopqrstuvwxyz", "abcdefghijklmnop"),
+        ("captcha_answer=XK7Q2 sent", "XK7Q2"),
+    ],
+)
+def test_redact_sensitive_values(raw, secret):
+    assert secret not in redact(raw)
+
+
+@pytest.mark.parametrize(
+    "plain",
+    [
+        "HTTP status code 200 for request 008bc8a3",
+        "monitor scan: {'checked': 1, 'slot_found': 0}",
+        "starting polling (env=local, monitor interval=30s) on port 8001",
+        "booking_done ref=MB-74CC19 user=2073553799",
+    ],
+)
+def test_redaction_keeps_ordinary_log_lines(plain):
+    assert redact(plain) == plain
+
+
+def test_celery_handlers_get_the_redaction_filter():
+    from app.workers.celery_app import _redact_celery_logs
+
+    logger = logging.getLogger("celery-test")
+    handler = logging.StreamHandler()
+    logger.handlers[:] = [handler]
+    _redact_celery_logs(logger=logger)
+    assert any(isinstance(f, RedactingFilter) for f in handler.filters)

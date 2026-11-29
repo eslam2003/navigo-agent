@@ -50,7 +50,7 @@ layer has to limit the damage.
 | Navigating or exfiltrating to another domain | **[done]** two layers: browser-use `allowed_domains` plus a Playwright route that aborts **every** request to a non-allowlisted host (tested). `ALLOWED_SITE_HOSTS` is checked before any adapter starts. |
 | Runaway loop burning quota | **[done]** per-run hard caps (15 steps / 18 calls, 6 per task), enforced before each request; shared rate limiter. |
 | CAPTCHA/OTP solved by the agent | **[done]** never: the agent stops; we send a screenshot to the user. |
-| CAPTCHA screenshot leaks personal data (name, email, booking details on the page) through Telegram | **[done]** cropped to the CAPTCHA element when one is found (`CAPTCHA_SELECTORS`). **[planned P6]** full-page fallback only when no element is found, and the message tells the user that the picture may show page content. **[residual]** the picture is stored on Telegram's servers. |
+| CAPTCHA screenshot leaks personal data (name, email, booking details on the page) through Telegram | **[done]** cropped to the CAPTCHA element when one is found (`CAPTCHA_SELECTORS`). **[done P6]** full-page fallback only when no element is found, and the prompt tells the user the picture may show part of the page. **[residual]** the picture is stored on Telegram's servers. |
 | Browser exploit escaping to the host | **[done P4]** with `BROWSER_LAUNCHER_URL` set, Chromium never runs in the bot/worker: the `browser` container (`docker/browser`, Playwright 1.65.2 image) runs a launcher that starts **one fresh Chromium per booking run** and exposes it only through its CDP proxy, with a 192-bit capability id per browser and a bearer token for the control API (CDP itself has no auth). The container runs as non-root (`pwuser`) with a read-only root filesystem (only a tmpfs `/tmp`), **no volumes at all** (sessions stay outside: encrypted at rest, injected and exported over CDP), `cap_drop: ALL`, `no-new-privileges`, 1.5 GB RAM / 1.5 CPU / 512 pids, max 4 browsers, each killed after 15 min. **Egress:** it sits only on the `internal` network `browsernet`, together with mock_site, so it has no route to the internet (verified by `isolation-check`: example.com and 1.1.1.1 unreachable, mock_site reachable). The Playwright route guard still runs on remote browsers. **[residual]** Chromium runs with `--no-sandbox` (Playwright's default; the container is the sandbox, under Docker's default seccomp profile); a real site will need an allowlisting egress proxy instead of no egress; local Windows dev (no launcher URL) still runs Chromium on the host. |
 | Cookies leaking between users | **[done]** one fresh browser per booking run (its own temp profile, deleted on close; in the container a separate Chromium process per run); cookies come only from that user's encrypted `storage_state`. Tested: a second run sees no session from the first, and two concurrent runs get two browsers. |
 
@@ -58,7 +58,7 @@ layer has to limit the damage.
 | Threat | Mitigation |
 |---|---|
 | Secret committed to git | **[done P1]** the pre-commit hook (`.githooks/pre-commit`, enabled with `git config core.hooksPath .githooks`) runs `scripts/check_secrets.py` (the exact `.env` secret values, including the DB/Redis passwords and every key of the ring) and **gitleaks 8.30.1** (`gitleaks git --pre-commit --staged --redact`, a pinned SHA-256 build from `scripts/install_gitleaks.py`); verified that a staged fake token is blocked. **History scan 2026-11-29:** gitleaks over all 21 commits found no leaks, and `check_secrets.py --history` found none of the 7 current secret values in any commit. |
-| Secret in logs | **[done]** redaction filter (Telegram token, Google keys, bearer); httpx set to WARNING. **[planned P6]** also redact OTPs, passwords, session cookies, `storage_state`, `ADMIN_TOKEN`; a test checks every pattern. The mock site currently logs the demo OTP by design (dev only); production never logs it. |
+| Secret in logs | **[done P6]** one redaction filter on every handler (bot via `setup_logging`, Celery via `after_setup_logger`/`after_setup_task_logger`): Telegram tokens, Google keys, bearer tokens, credentials in URLs, Fernet tokens, `password`/`otp`/`token`/`cookie`/`session`/`authorization`/`captcha_answer` values in `key=value`, `key: value` and JSON form, "OTP … 123456" messages, and cookie values in `storage_state` dumps; httpx at WARNING. Tests cover every pattern and check that ordinary lines stay unchanged. The mock site's OTP log line is masked too. |
 | `ENCRYPTION_KEY` leaks, so every session can be decrypted | **[done P1]** the key is used only for data at rest. Key ring `ENCRYPTION_KEYS=new,old` (MultiFernet: encrypt with the first, decrypt with any) or `ENCRYPTION_KEYS_FILE` (one key per line, kept outside `.env`, e.g. a Docker secret); `ENCRYPTION_KEY` is the fallback. `python -m app.core.crypto status` (files per key) and `... rotate` (atomic re-encrypt). The production leak check covers every key in the ring. |
 | Secrets pasted in chat with the agent | **[done]** policy: never print, echo or ask for secrets (CLAUDE.md). |
 
@@ -86,19 +86,26 @@ layer has to limit the damage.
 ## 4. Data protection
 - **Minimum data**: we store the Telegram id, display name, language, requests and booking
   references. No passwords, ever. Full name only for the booking form.
-- **At rest**: sessions are Fernet-encrypted **[done]**. **[planned P6]** encrypt personal
-  fields stored in Postgres (Phase 7); `/deletemydata` wipes requests, prefs, conversations,
-  sessions and the ledger for that user.
-- **Audit log** **[planned P6, Phase 7 table]**: logins, bookings, payments, admin actions and
-  denied access, with who, what and when, and no secrets.
-- **Redis** holds conversations, requests (intent, full name, booking reference) and prefs in
-  **plaintext**, and Redis snapshots them to disk. **[planned P6]**:
-  - encrypt sensitive values (Fernet, same key ring): the whole request JSON and the conversation
-    history; prefs hold no personal data beyond the id;
-  - TTLs, configurable: conversations `CONVERSATION_TTL_SECONDS=1800` (30 min), finished requests
-    (`booked`/`cancelled`/`failed`/`superseded`/`no_slots`) `FINISHED_REQUEST_TTL_DAYS=30`; active
-    requests have no TTL;
-  - Redis bound to localhost with a password (P5), and no Redis volume in dev.
+- **At rest** **[done P6]**: sessions (`storage_states/*.enc`) and every request value in Redis
+  (`navigo:req:*`: intent, full name, chat id, booking reference) are Fernet-encrypted with the
+  key ring; legacy plaintext was migrated (`scripts/encrypt_redis.py`, 2026-11-29: 1 value, 0
+  left). Prefs (`language`, `mode`) and the approved-users set hold ids and settings only and stay
+  plaintext. Conversations live **only in the bot's memory** (never written to disk), 30 min TTL
+  (`CONVERSATION_TTL_SECONDS`). Postgres fields get the same treatment in Phase 7.
+- **Retention** **[done P6]**: finished requests (`booked`/`cancelled`/`failed`/`superseded`/
+  `no_slots`) expire after `FINISHED_REQUEST_TTL_DAYS` (30); active requests have no TTL; expired
+  ids are pruned from the index. Audit list capped at 10,000 entries.
+- **Audit log** **[done P6; Phase 7 moves it to a table]**: `app.core.audit.audit()` writes JSON
+  lines (`navigo.audit` logger) and a capped Redis list `navigo:audit`: `access_denied`,
+  `access_approved`, `access_revoked`, `admin_denied`, `rate_limited`, `input_rejected`,
+  `request_refused`, `login_ok`, `login_failed`, `booking_done`, `payment_confirmed`,
+  `payment_declined`, `data_deleted`. Ids and scalar fields only (anything else is dropped), no
+  message text, no secrets.
+- **`/deletemydata`** **[done P6]**: after a confirmation button, cancels active requests and closes
+  their browsers, then deletes the user's requests, prefs, conversation, saved sessions (every
+  site), graph checkpoints and booking-ledger entries. Only a `data_deleted` audit line (id +
+  counts) remains. Approval status is admin data and is kept (`/revoke` removes it).
+- Redis is bound to localhost with a password (P5); no Redis volume in dev.
 - **Key and data on the same disk** **[residual]**: `ENCRYPTION_KEY` (`.env`) and
   `storage_states/*.enc` sit on the same disk, so a stolen disk or backup holds both. Fernet
   protects against leaked files (a repo, a log, a copied folder), not against full-disk theft.

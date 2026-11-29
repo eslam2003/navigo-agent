@@ -126,7 +126,7 @@ async def test_stranger_is_refused_politely_logged_and_admin_pinged(mw, caplog):
     assert msg.answers == [EN["access_denied"]]
     assert bot.sent and bot.sent[0][0] == ADMIN and str(STRANGER) in bot.sent[0][1]
     assert bot.sent[0][2].inline_keyboard[0][0].callback_data == f"acc:ok:{STRANGER}"
-    assert f"event=access_denied user={STRANGER}" in caplog.text
+    assert f'"event":"access_denied","user":{STRANGER}' in caplog.text
     assert "book me something" not in caplog.text  # a stranger's text is not kept
 
     again = FakeMessage(STRANGER)
@@ -305,13 +305,13 @@ async def test_admin_commands(caplog):
     m = FakeMessage(FRIEND, f"/approve {STRANGER}")
     await cmd_admin(m, bot, coord, store)
     assert m.answers == [AR["admin_only"]] and not store.is_allowed(STRANGER)
-    assert f"event=admin_denied user={FRIEND}" in caplog.text
+    assert f'"event":"admin_denied","user":{FRIEND}' in caplog.text
 
     m = FakeMessage(ADMIN, f"/approve {STRANGER}")
     await cmd_admin(m, bot, coord, store)
     assert store.is_allowed(STRANGER)
     assert bot.sent[-1] == (STRANGER, AR["access_approved_user"], None)
-    assert f"event=access_approved user={STRANGER} by={ADMIN}" in caplog.text
+    assert f'"event":"access_approved","user":{STRANGER},"by":{ADMIN}' in caplog.text
 
     m = FakeMessage(ADMIN, f"/revoke {STRANGER}")
     await cmd_admin(m, bot, coord, store)

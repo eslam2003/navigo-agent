@@ -12,6 +12,18 @@ _PATTERNS = [
     re.compile(r"(?i)(x-goog-api-key['\"]?\s*[:=]\s*['\"]?)[^'\"\s,}]+"),
     # credentials inside connection URLs: redis://:pw@host, postgresql://user:pw@host
     re.compile(r"([a-z][a-z0-9+.-]*://[^:/@\s]*:)[^@\s]+(?=@)"),
+    # Fernet tokens (encrypted sessions/values): never useful in logs
+    re.compile(r"gAAAAA[A-Za-z0-9_=-]{20,}"),
+    # key=value / key: value / "key": "value" for sensitive names (password, otp, cookies, ...)
+    re.compile(
+        r"(?i)([\"']?\b(?:password|passwd|pwd|secret|token|api[_-]?key|otp|one[_-]?time[_ -]?code"
+        r"|cookie|set-cookie|session(?:id|_id)?|mb_session|authorization|captcha_answer)\b[\"']?"
+        r"\s*[:=]\s*[\"']?)[^\"'\s,;&}]+"
+    ),
+    # "OTP for demo: 123456" / "code is 123456" style messages
+    re.compile(r"(?i)(\b(?:otp|one-time code|verification code|code)\b[^\n\d]{0,30}?)\d{4,8}\b"),
+    # cookie values inside storage_state dumps
+    re.compile(r"(\"value\"\s*:\s*\")[^\"]+"),
 ]
 
 

@@ -20,6 +20,7 @@ from app.bot.access import AccessStore, clean_text
 from app.bot.booking import BookingCoordinator
 from app.bot.dialogue import respond
 from app.bot.texts import services_list, t
+from app.core.audit import audit
 from app.core.config import get_settings
 
 LANG_KEYBOARD = InlineKeyboardMarkup(
@@ -202,9 +203,39 @@ async def cmd_reset(message: Message, coordinator: BookingCoordinator) -> None:
     await message.answer(t(user_lang(message, coordinator), "reset"))
 
 
-# ---------------------------------------------------------------------- admin
+# ---------------------------------------------------------------------- privacy
 
-audit = logging.getLogger("navigo.audit")
+
+@router.message(Command("deletemydata"))
+async def cmd_delete_my_data(message: Message, coordinator: BookingCoordinator) -> None:
+    lang = user_lang(message, coordinator)
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=t(lang, "btn_delete_yes"), callback_data="del:yes")],
+            [InlineKeyboardButton(text=t(lang, "btn_delete_no"), callback_data="del:no")],
+        ]
+    )
+    await message.answer(t(lang, "delete_confirm"), reply_markup=kb)
+
+
+@router.callback_query(F.data.in_({"del:yes", "del:no"}))
+async def on_delete_button(cb: CallbackQuery, bot: Bot, coordinator: BookingCoordinator) -> None:
+    uid, lang = cb.from_user.id, user_lang(cb, coordinator)
+    if cb.data == "del:yes":
+        async with coordinator.user_lock(uid):
+            counts = await coordinator.delete_user_data(uid)
+        text = t(lang, "delete_done", **counts)  # lang captured before prefs were deleted
+    else:
+        text = t(lang, "delete_kept")
+    await cb.answer()
+    if cb.message:
+        with contextlib.suppress(Exception):
+            await bot.edit_message_text(
+                text, chat_id=cb.message.chat.id, message_id=cb.message.message_id
+            )
+
+
+# ---------------------------------------------------------------------- admin
 
 
 def _target(message: Message) -> int | None:
@@ -214,7 +245,7 @@ def _target(message: Message) -> int | None:
 
 async def approve_user(bot: Bot, access: AccessStore, admin: int, uid: int) -> str:
     access.approve(uid)
-    audit.warning("event=access_approved user=%s by=%s", uid, admin)
+    audit("access_approved", user=uid, by=admin)
     with contextlib.suppress(Exception):  # the user may never have started the bot
         await bot.send_message(uid, t("ar", "access_approved_user"))
     return t("ar", "access_approved_admin", uid=uid)
@@ -227,7 +258,7 @@ async def cmd_admin(
     uid, lang = message.from_user.id, user_lang(message, coordinator)
     cmd = (message.text or "/").split()[0].lstrip("/").split("@")[0]
     if not access.is_admin(uid):
-        audit.warning("event=admin_denied user=%s cmd=%s", uid, cmd)
+        audit("admin_denied", user=uid, cmd=cmd)
         await message.answer(t(lang, "admin_only"))
         return
     if cmd == "users":
@@ -247,7 +278,7 @@ async def cmd_admin(
         return
     async with coordinator.user_lock(target):
         n = await coordinator.cancel_all(target)
-    audit.warning("event=access_revoked user=%s by=%s cancelled=%d", target, uid, n)
+    audit("access_revoked", user=target, by=uid, cancelled=n)
     await message.answer(t(lang, "access_revoked_admin", uid=target, n=n))
 
 

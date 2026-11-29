@@ -43,6 +43,9 @@ class PrefsStore:
     def set_adapter_mode(self, user_id: int, mode: str | None) -> None:
         self._save(user_id, {"adapter_mode": mode})
 
+    def delete(self, user_id: int) -> None:
+        self._data.pop(user_id, None)
+
 
 class RedisPrefsStore(PrefsStore):
     def __init__(self, redis_client, prefix: str = "navigo:"):
@@ -55,6 +58,9 @@ class RedisPrefsStore(PrefsStore):
 
     def _load(self, user_id: int) -> dict[str, str]:
         return self.r.hgetall(self._key(user_id)) or {}
+
+    def delete(self, user_id: int) -> None:
+        self.r.delete(self._key(user_id))
 
     def _save(self, user_id: int, fields: dict[str, str | None]) -> None:
         key = self._key(user_id)

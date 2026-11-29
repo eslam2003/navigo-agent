@@ -93,6 +93,10 @@ class Settings(BaseSettings):
             return [int(x) for x in v.replace(" ", "").split(",") if x]
         return v
 
+    # Data retention (security part 6)
+    conversation_ttl_seconds: int = 30 * 60
+    finished_request_ttl_days: int = 30
+
     # Internal API (app/api): closed CORS by default, small request bodies.
     api_cors_origins: list[str] = []
     api_max_body_bytes: int = 64 * 1024

@@ -43,10 +43,10 @@ from app.bot.texts import (
     t,
     time_text,
 )
+from app.core.audit import audit
 from app.core.config import get_settings
 
 log = logging.getLogger(__name__)
-audit = logging.getLogger("navigo.audit")
 
 Buttons = list[list[tuple[str, str]]]  # rows of (label, callback_data)
 
@@ -124,7 +124,7 @@ class BookingCoordinator:
         limit = get_settings().max_active_requests_per_user
         active = self.requests.active(user_id)
         if len(active) >= limit and self.requests.find_active(user_id, intent) is None:
-            audit.info("event=request_refused user=%s reason=max_active n=%d", user_id, len(active))
+            audit("request_refused", user=user_id, reason="max_active", active=len(active))
             await self.notifier.send(chat_id, t(lang, "too_many_active", n=len(active)))
             return None
         req, created = self.requests.create_or_get(
@@ -188,6 +188,9 @@ class BookingCoordinator:
         if not parsed or req is None or req.user_id != user_id or not req.active:
             return t(lang, "btn_expired")
         expect, value = BUTTONS[parsed[1]]
+        if parsed[1] in ("pay", "nopay"):
+            audit("payment_confirmed" if parsed[1] == "pay" else "payment_declined",
+                  user=user_id, request=req.id)  # fmt: skip
         try:
             out = await self.runner.resume(req.task_id, value, expect=expect)
         except Exception:
@@ -253,6 +256,31 @@ class BookingCoordinator:
             self.requests.update(
                 req.id, intent=intent, status="monitoring_pending", next_check_at=None, failures=0
             )
+
+    async def delete_user_data(self, user_id: int) -> dict[str, int]:
+        """/deletemydata: cancel everything, then wipe the user's requests, prefs,
+        conversation, browser sessions, graph checkpoints and ledger entries. Only an audit
+        line with the id and counts remains."""
+        mine = [r for r in self.requests.all() if r.user_id == user_id]
+        task_ids = [f"{r.id}-{n}" for r in mine for n in range(r.run + 1)]
+        cancelled = await self.cancel_all(user_id)
+        for tid in task_ids:
+            await self.registry.close(tid)
+        self.runner.forget(user_id, task_ids)
+        deleted = self.requests.delete_user(user_id)
+        self.conversations.reset(user_id)
+        if self.prefs is not None:
+            self.prefs.delete(user_id)
+        sessions = 0
+        for site in SITES:
+            if self.registry.sessions.load(user_id, site) is not None:
+                sessions += 1
+            self.registry.sessions.delete(user_id, site)
+        self.logins.pop(user_id, None)
+        self._warned.discard(user_id)
+        counts = {"requests": deleted, "cancelled": cancelled, "sessions": sessions}
+        audit("data_deleted", user=user_id, **counts)
+        return counts
 
     async def cancel_all(self, user_id: int) -> int:
         n = 0
@@ -346,6 +374,8 @@ class BookingCoordinator:
                 booked_slot=(b.get("slot") or {}).get("start"),
             )
             stopped = self.requests.supersede_monitoring(booked) if booked else []
+            audit("booking_done", user=req.user_id, request=req.id, ref=b["ref"],
+                  paid=bool(b.get("paid")), duplicate=bool(b.get("duplicate")))  # fmt: skip
             if b.get("duplicate"):
                 await self.notifier.send(chat_id, t(lang, "booked_dup", ref=b["ref"]))
             else:
@@ -462,6 +492,7 @@ class BookingCoordinator:
 
         self.logins.pop(user_id, None)
         if step.kind == "failed":
+            audit("login_failed", user=user_id, site=req.intent.site, reason=step.error or "")
             key = "llm_budget_reached" if step.error == "llm_budget" else "login_failed"
             await self.notifier.send(s.chat_id, t(lang, key))
             await self.runner.resume(req.task_id, "cancel", expect="login_required")
@@ -471,6 +502,7 @@ class BookingCoordinator:
 
         # done: persist ONLY the encrypted browser session, then continue the flow
         await self.registry.save_session(req.task_id, user_id, req.intent.site)
+        audit("login_ok", user=user_id, site=req.intent.site)
         await self.notifier.send(s.chat_id, t(lang, "login_ok"))
         self.requests.update(req.id, status="searching")
         try:

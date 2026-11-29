@@ -10,6 +10,7 @@ import redis
 from app.adapters.registry import default_factory
 from app.adapters.session_store import SessionStore
 from app.agent.requests import RedisRequestStore
+from app.core import audit as audit_log
 from app.core.config import get_settings
 from app.core.logging import setup_logging
 from app.workers.celery_app import celery_app
@@ -22,7 +23,9 @@ SCAN_LOCK = "navigo:lock:monitor-scan"
 
 @lru_cache
 def redis_client() -> redis.Redis:
-    return redis.Redis.from_url(get_settings().redis_url.get_secret_value(), decode_responses=True)
+    r = redis.Redis.from_url(get_settings().redis_url.get_secret_value(), decode_responses=True)
+    audit_log.configure(r)
+    return r
 
 
 def build_monitor() -> MonitorService:

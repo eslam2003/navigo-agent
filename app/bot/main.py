@@ -24,6 +24,7 @@ from app.bot.access import AccessMiddleware, AccessStore, RedisAccessStore
 from app.bot.booking import BookingCoordinator
 from app.bot.handlers import router
 from app.bot.notifier import TelegramNotifier
+from app.core import audit as audit_log
 from app.core.config import get_settings
 from app.core.logging import setup_logging
 from app.core.startup import enforce_startup
@@ -33,9 +34,11 @@ log = logging.getLogger(__name__)
 
 COMMANDS = {
     "ar": [("help", "إزاي تستخدم NaviGo"), ("status", "طلباتي"), ("cancel", "إلغاء الطلبات"),
-           ("reset", "نبدأ من الأول"), ("lang", "اللغة"), ("mode", "طريقة التصفح")],
+           ("reset", "نبدأ من الأول"), ("lang", "اللغة"), ("mode", "طريقة التصفح"),
+           ("deletemydata", "امسح بياناتي")],
     "en": [("help", "How to use NaviGo"), ("status", "My requests"), ("cancel", "Cancel requests"),
-           ("reset", "Start over"), ("lang", "Language"), ("mode", "Browsing mode")],
+           ("reset", "Start over"), ("lang", "Language"), ("mode", "Browsing mode"),
+           ("deletemydata", "Delete my data")],
 }  # fmt: skip
 
 
@@ -43,6 +46,7 @@ def build_coordinator(bot: Bot) -> BookingCoordinator:
     s = get_settings()
     r = redis.Redis.from_url(s.redis_url.get_secret_value(), decode_responses=True)
     prefs = RedisPrefsStore(r)
+    audit_log.configure(r)  # audit events also go to a capped Redis list
     # /mode (per user) > ADAPTER_MODE (default "playwright")
     registry = AdapterRegistry(
         SessionStore(), mode_for=lambda uid: prefs.get(uid).adapter_mode or s.adapter_mode
@@ -52,7 +56,7 @@ def build_coordinator(bot: Bot) -> BookingCoordinator:
         runner,
         registry,
         RedisRequestStore(r),
-        ConversationStore(),
+        ConversationStore(ttl_seconds=s.conversation_ttl_seconds),
         TelegramNotifier(bot),
         prefs=prefs,
     )

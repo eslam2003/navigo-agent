@@ -18,6 +18,15 @@ T = {
             "مش هحجز ولا هدفع أي حاجة غير لما تدوس «تأكيد» بنفسك.\n"
             "الأوامر: /help /status /cancel /reset /lang\n\nالخدمات المتاحة:\n{services}"
         ),
+        "delete_confirm": (
+            "⚠️ ده هيمسح كل بياناتك عندنا: الطلبات، وجلسات الدخول المحفوظة، والمحادثة، "
+            "وإعداداتك، ويلغي أي طلب شغال. مش هينفع نرجّعها.\n"
+            "(بيفضل بس سطر في سجل الأمان فيه رقمك وإنك مسحت بياناتك.)\nمتأكد؟"
+        ),
+        "btn_delete_yes": "🗑 أيوه امسح كل حاجة",
+        "btn_delete_no": "لأ، سيبها",
+        "delete_done": "✅ اتمسح كل حاجة: {requests} طلب، و{sessions} جلسة دخول.",
+        "delete_kept": "تمام، ماسحتش حاجة.",
         "lang_choose": "تحب أكلّمك بأنهي لغة؟",
         "lang_set": "تمام، هكلّمك بالعربي من هنا ورايح 👌",
         "lang_auto": "تمام، هرد عليك باللغة اللي بتكتب بيها 👌",
@@ -106,7 +115,10 @@ T = {
         "ask_password": "تمام. ابعتلي الباسورد (همسح رسالتك على طول):",
         "ask_password_again": "تمام. ابعتلي الباسورد تاني عشان أكمّل (مش بخزّنه):",
         "ask_otp": "الموقع بعت كود تأكيد (OTP) على موبايلك. ابعتهولي:",
-        "ask_captcha": "الموقع طالب CAPTCHA. حلّها انت من الصورة دي وابعتلي الإجابة:",
+        "ask_captcha": (
+            "الموقع طالب CAPTCHA. حلّها انت من الصورة دي وابعتلي الإجابة:\n"
+            "(الصورة من الموقع نفسه، وممكن يظهر فيها جزء من الصفحة.)"
+        ),
         "bad_credentials": "اسم المستخدم أو الباسورد غلط. نجرب تاني، ابعت اسم المستخدم:",
         "wrong_otp": "الكود ده غلط، ابعته تاني:",
         "login_failed": "معلش، تسجيل الدخول ما نجحش بعد كذا محاولة. ابعت طلبك تاني لما تحب نجرب.",
@@ -153,6 +165,16 @@ T = {
             "I never book or pay without you pressing Confirm.\n"
             "Commands: /help /status /cancel /reset /lang\n\nAvailable services:\n{services}"
         ),
+        "delete_confirm": (
+            "⚠️ This deletes all your data here: requests, saved login sessions, the "
+            "conversation and your settings, and cancels any active request. It can't be undone.\n"
+            "(Only a security-log line with your ID and the fact that you deleted your data "
+            "remains.)\nAre you sure?"
+        ),
+        "btn_delete_yes": "🗑 Yes, delete everything",
+        "btn_delete_no": "No, keep it",
+        "delete_done": "✅ Deleted: {requests} request(s) and {sessions} login session(s).",
+        "delete_kept": "OK, nothing was deleted.",
         "lang_choose": "Which language should I use?",
         "lang_set": "OK, I'll talk to you in English from now on 👌",
         "lang_auto": "OK, I'll reply in whatever language you write in 👌",
@@ -248,7 +270,10 @@ T = {
         "ask_password": "Thanks. Now send your password (I'll delete the message right away):",
         "ask_password_again": "Thanks. Please send the password again to continue (not stored):",
         "ask_otp": "The site sent a verification code (OTP) to your phone. Send it here:",
-        "ask_captcha": "The site shows a CAPTCHA. Please solve it from this image and reply:",
+        "ask_captcha": (
+            "The site shows a CAPTCHA. Please solve it from this image and reply:\n"
+            "(The picture comes from the site itself and may show part of the page.)"
+        ),
         "bad_credentials": "Wrong username or password. Let's retry — send your username:",
         "wrong_otp": "That code is wrong, please send it again:",
         "login_failed": "Sorry, login failed after several attempts. Try again later.",

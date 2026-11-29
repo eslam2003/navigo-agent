@@ -25,8 +25,16 @@ class Outcome:
 
 class BookingRunner:
     def __init__(self, deps: GraphDeps, checkpointer: BaseCheckpointSaver | None = None):
-        self.graph = build_graph(deps).compile(checkpointer=checkpointer or InMemorySaver())
+        self.deps = deps
+        self.checkpointer = checkpointer or InMemorySaver()
+        self.graph = build_graph(deps).compile(checkpointer=self.checkpointer)
         self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+    def forget(self, user_id: int, task_ids: list[str]) -> None:
+        """Delete a user's graph checkpoints and booking-ledger entries (/deletemydata)."""
+        for tid in task_ids:
+            self.checkpointer.delete_thread(tid)
+        self.deps.ledger.delete_user(user_id)
 
     @staticmethod
     def _cfg(task_id: str) -> dict:

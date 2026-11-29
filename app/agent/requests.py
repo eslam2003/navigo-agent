@@ -171,6 +171,13 @@ class RequestStore:
             key=lambda r: r.created_at,
         )
 
+    def delete_user(self, user_id: int) -> int:
+        with self._mutex:
+            mine = [r.id for r in self.all() if r.user_id == user_id]
+            for i in mine:
+                self._data.pop(i, None)
+        return len(mine)
+
     def with_status(self, *statuses: str) -> list[BookingRequest]:
         return [r for r in self.all() if r.status in statuses]
 
@@ -202,22 +209,51 @@ class RequestStore:
 
 
 class RedisRequestStore(RequestStore):
-    """Shared store for the bot and Celery workers (sync redis client; local Redis is fast)."""
+    """Shared store for the bot and Celery workers (sync redis client; local Redis is fast).
 
-    def __init__(self, redis_client, prefix: str = "navigo:"):
+    Values are Fernet-encrypted (key ring, app.core.crypto): requests hold personal data
+    (full name, chat id, booking reference) and Redis snapshots to disk. Finished requests
+    expire after FINISHED_REQUEST_TTL_DAYS; active ones never expire. Legacy plaintext values are
+    still readable and are encrypted on their next write (or by scripts/encrypt_redis.py).
+    """
+
+    def __init__(self, redis_client, prefix: str = "navigo:", finished_ttl: int | None = None):
         super().__init__()
         self.r = redis_client
         self.prefix = prefix
+        if finished_ttl is None:
+            from app.core.config import get_settings
+
+            finished_ttl = get_settings().finished_request_ttl_days * 86400
+        self.finished_ttl = finished_ttl
 
     def _key(self, request_id: str) -> str:
         return f"{self.prefix}req:{request_id}"
 
+    @staticmethod
+    def _open(raw: str | bytes | None) -> str | None:
+        if raw is None:
+            return None
+        if isinstance(raw, bytes):
+            raw = raw.decode()
+        if raw.startswith("{"):  # legacy plaintext (before encryption at rest)
+            return raw
+        from app.core.crypto import fernet
+
+        return fernet().decrypt(raw.encode()).decode()
+
+    @staticmethod
+    def _seal(req: BookingRequest) -> str:
+        from app.core.crypto import fernet
+
+        return fernet().encrypt(req.to_json().encode()).decode()
+
     def _read(self, request_id: str) -> str | None:
-        return self.r.get(self._key(request_id))
+        return self._open(self.r.get(self._key(request_id)))
 
     def _write(self, req: BookingRequest) -> None:
         pipe = self.r.pipeline()
-        pipe.set(self._key(req.id), req.to_json())
+        pipe.set(self._key(req.id), self._seal(req), ex=None if req.active else self.finished_ttl)
         pipe.sadd(f"{self.prefix}reqs", req.id)
         pipe.execute()
 
@@ -225,7 +261,28 @@ class RedisRequestStore(RequestStore):
         ids = sorted(self.r.smembers(f"{self.prefix}reqs"))
         if not ids:
             return []
-        return [raw for raw in self.r.mget([self._key(i) for i in ids]) if raw]
+        values = self.r.mget([self._key(i) for i in ids])
+        expired = [i for i, v in zip(ids, values, strict=True) if v is None]
+        if expired:  # TTL removed the value: drop it from the index too
+            self.r.srem(f"{self.prefix}reqs", *expired)
+        return [self._open(v) for v in values if v is not None]
+
+    def delete_user(self, user_id: int) -> int:
+        mine = [r.id for r in self.all() if r.user_id == user_id]
+        if mine:
+            pipe = self.r.pipeline()
+            pipe.delete(*[self._key(i) for i in mine])
+            pipe.srem(f"{self.prefix}reqs", *mine)
+            pipe.execute()
+        return len(mine)
+
+    def reseal_all(self) -> int:
+        """Encrypt legacy plaintext values and apply TTLs (one-time migration)."""
+        n = 0
+        for req in self.all():
+            self._write(req)
+            n += 1
+        return n
 
     def _user_lock(self, user_id: int):
         return self.r.lock(f"{self.prefix}lock:user:{user_id}", timeout=10, blocking_timeout=10)
@@ -266,6 +323,14 @@ class BookingLedger:
     def get(self, key: str) -> dict | None:
         v = self._entries.get(key)
         return None if v is None or v is self._IN_PROGRESS else v  # type: ignore[return-value]
+
+    def delete_user(self, user_id: int) -> int:
+        prefix = f"{user_id}:"
+        with self._lock:
+            mine = [k for k in self._entries if k.startswith(prefix)]
+            for k in mine:
+                del self._entries[k]
+        return len(mine)
 
     def in_progress(self, key: str) -> bool:
         return self._entries.get(key) is self._IN_PROGRESS

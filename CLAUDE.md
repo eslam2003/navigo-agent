@@ -213,7 +213,9 @@
   key ring) is done. Part 3 (prompt injection: fenced untrusted text, strict intent schema,
   agent claims cross-checked against the page) is done. Part 4 (isolated browser container +
   launcher with a CDP proxy, `app/browser_launcher`, `app/adapters/remote_browser.py`, compose
-  profile `isolated`, internal network with no internet) is done. Next: 6, 7.
+  profile `isolated`, internal network with no internet) is done. Part 6 (encrypted Redis
+  values + TTLs, audit log `app/core/audit.py`, wider log redaction incl. Celery,
+  `/deletemydata`) is done. Next: 7.
 - [ ] Phase 7: DB persistence, idempotency, audit log
 - [ ] Phase 8: full Dockerization
 
