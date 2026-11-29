@@ -138,7 +138,9 @@ def book_form(request: Request, slot_id: str, user: Annotated[str | None, Depend
         return to_login()
     slot = STATE.slots.get(slot_id)
     if not slot or slot.booked_ref:
-        return render(request, "error.html", 409, message="This slot is no longer available.")
+        return render(
+            request, "error.html", 409, user=user, message="This slot is no longer available."
+        )
     return render(
         request, "book.html", user=user, slot=slot, service=STATE.services[slot.service], error=None
     )
@@ -156,7 +158,9 @@ def book_submit(
         return to_login()
     slot = STATE.slots.get(slot_id)
     if not slot or slot.booked_ref:
-        return render(request, "error.html", 409, message="This slot is no longer available.")
+        return render(
+            request, "error.html", 409, user=user, message="This slot is no longer available."
+        )
     svc = STATE.services[slot.service]
     if svc.fee and confirm_payment != "yes":
         return render(
