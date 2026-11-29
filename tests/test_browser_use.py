@@ -1,16 +1,17 @@
-"""Phase 6: browser-use adapter, LLM budget, adapter mode selection.
+"""Phase 6: browser-use adapter (0.13, action allowlist), LLM budget, rate limit, mode selection.
 
-Offline only. The browser test drives the REAL browser-use agent against mock_site, but with a
-scripted pydantic-ai FunctionModel instead of Gemini: zero LLM calls, real CDP attach, real
-type_secret, real domain guard.
+Offline only. The browser test drives the REAL browser-use agent against mock_site with a
+scripted chat model instead of Gemini: zero LLM calls, real CDP attach, real secret
+placeholders, real domain guards.
 """
 
+import asyncio
+import re
 from datetime import datetime, timedelta
 
-import httpx
 import pytest
-from pydantic_ai.messages import ModelResponse, ToolCallPart
-from pydantic_ai.models.function import AgentInfo, FunctionModel
+from browser_use.llm.exceptions import ModelProviderError
+from browser_use.llm.views import ChatInvokeCompletion, ChatInvokeUsage
 
 from app.adapters.base import (
     AuthError,
@@ -21,42 +22,77 @@ from app.adapters.base import (
     SlotInfo,
 )
 from app.adapters.browser_use_adapter import (
+    ALLOWED_ACTIONS,
+    FORBIDDEN_ACTIONS,
     BookOut,
     BrowserUseAdapter,
+    LimitedChatModel,
     LLMBudget,
     LoginOut,
     SessionOut,
     SlotOut,
     SlotsOut,
     TaskOutcome,
+    build_tools,
 )
 from app.adapters.registry import AdapterRegistry
 from app.adapters.session_store import SessionStore
 from app.agent.prefs import PrefsStore
 from app.bot.handlers import mode_label, set_mode
 from app.bot.texts import T
+from app.core.ratelimit import AsyncRateLimiter
 from mock_site.state import STATE
 from tests.fakes import FakeAdapter, FakeSite
-from tests.mock_server import ADMIN, running_mock_site
+from tests.mock_server import running_mock_site
 
 AR = T["ar"]
 COOKIES = {"cookies": [{"name": "s", "value": "v", "domain": "localhost", "path": "/"}]}
 
 
+# ---------------------------------------------------------------- no code execution
+
+
+def test_code_execution_and_file_actions_are_not_available():
+    registered = set(build_tools().registry.registry.actions)
+    assert registered <= ALLOWED_ACTIONS
+    assert not registered & FORBIDDEN_ACTIONS
+    for name in ("evaluate", "write_file", "read_file", "replace_file", "upload_file", "search"):
+        assert name not in registered
+    assert {"navigate", "click", "input", "done"} <= registered
+
+
+def test_no_python_or_eval_tool_exists_in_the_installed_browser_use():
+    """browser-use 1.x's model-written `python` tool must never come back via an upgrade."""
+    import importlib.metadata as md
+
+    assert md.version("browser-use").startswith("0.13."), "1.x runs model-written Python"
+    from browser_use import Tools
+
+    every = set(Tools().registry.registry.actions)
+    assert "python" not in every and "run_python" not in every
+
+
+# ---------------------------------------------------------------- fake runner
+
+
 class ScriptedRunner:
-    """Fake TaskRunner: returns queued outputs and records what the adapter asked for."""
+    """Fake TaskRunner: returns queued outputs and charges one call per step to the budget."""
 
     def __init__(self, *outputs, steps=2):
         self.outputs = list(outputs)
         self.steps = steps
         self.calls: list[dict] = []
 
-    async def __call__(self, task, schema, secrets, max_steps):
+    async def __call__(self, task, schema, secrets, max_steps, budget):
         self.calls.append({"task": task, "schema": schema, "secrets": secrets, "max": max_steps})
         out = self.outputs.pop(0)
         if out == "cap":
-            return TaskOutcome("max_steps", None, steps=max_steps, requests=max_steps + 1)
-        return TaskOutcome("completed", out, steps=self.steps, requests=self.steps, input_tokens=10)
+            for _ in range(max_steps):
+                budget.take_call()
+            return TaskOutcome("max_steps", None, steps=max_steps)
+        for _ in range(self.steps):
+            budget.take_call()
+        return TaskOutcome("completed", out, steps=self.steps)
 
 
 def adapter(runner, state=COOKIES):
@@ -71,22 +107,26 @@ def adapter(runner, state=COOKIES):
 # ---------------------------------------------------------------- budget
 
 
-def test_budget_allowance_keeps_a_reserve_and_caps():
+def test_budget_allowance_and_hard_call_cap():
     b = LLMBudget(max_steps=15, max_calls=18)
     assert b.allowance(6) == 6
-    b.charge(TaskOutcome("completed", None, steps=12, requests=14))
-    assert b.allowance(6) == 3  # max_calls 18 - 14 - 1 reserve
-    b.charge(TaskOutcome("completed", None, steps=3, requests=3))
-    assert b.allowance(6) == 0
-    assert "llm_calls=17/18" in b.summary()
+    for _ in range(14):
+        b.take_call()
+    b.finish_task(12)
+    assert b.allowance(6) == 3  # only 3 steps left
+    for _ in range(4):
+        b.take_call()
+    with pytest.raises(LLMBudgetExceeded):
+        b.take_call()  # refused BEFORE a request is sent
+    assert b.calls == 18 and b.exhausted and "llm_calls=18/18" in b.summary()
 
 
 async def test_budget_exhausted_stops_before_calling_the_model():
-    runner = ScriptedRunner(SlotsOut(logged_in=True), SlotsOut(logged_in=True), steps=8)
+    runner = ScriptedRunner(SlotsOut(logged_in=True), SlotsOut(logged_in=True), steps=6)
     a = adapter(runner)
-    a.budget = LLMBudget(max_steps=15, max_calls=18)
+    a.budget = LLMBudget(max_steps=12, max_calls=18)
     await a.list_slots("passport")
-    await a.list_slots("passport")  # 16 steps used: over max_steps
+    await a.list_slots("passport")  # 12 steps used
     with pytest.raises(LLMBudgetExceeded):
         await a.list_slots("passport")
     assert len(runner.calls) == 2
@@ -102,6 +142,74 @@ async def test_task_gets_at_most_the_per_task_cap():
     runner = ScriptedRunner(SlotsOut(logged_in=True))
     await adapter(runner).list_slots("passport")
     assert runner.calls[0]["max"] == 6
+
+
+def test_invalid_llm_output_is_rejected_by_the_schema():
+    import pydantic
+
+    with pytest.raises(pydantic.ValidationError):
+        BookOut.model_validate({"state": "booked_and_paid_everything", "booking_ref": "x"})
+    with pytest.raises(pydantic.ValidationError):
+        SlotsOut.model_validate({"logged_in": "maybe", "slots": "all of them"})
+
+
+# ---------------------------------------------------------------- rate limit (429 -> wait)
+
+
+def completion():
+    usage = ChatInvokeUsage(
+        prompt_tokens=100, prompt_cached_tokens=0, prompt_cache_creation_tokens=0,
+        prompt_image_tokens=0, completion_tokens=7, total_tokens=107,
+    )  # fmt: skip
+    return ChatInvokeCompletion(completion="ok", usage=usage)
+
+
+class FlakyModel:
+    model = "fake"
+
+    def __init__(self, fail_times):
+        self.fail_times = fail_times
+        self.calls = 0
+
+    async def ainvoke(self, messages, output_format=None, **kw):
+        self.calls += 1
+        if self.calls <= self.fail_times:
+            raise ModelProviderError("quota", status_code=429)
+        return completion()
+
+
+async def test_429_waits_through_the_limiter_instead_of_failing(monkeypatch):
+    slept = []
+
+    async def fake_sleep(s):
+        slept.append(s)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    budget = LLMBudget(15, 18)
+    limiter = AsyncRateLimiter(1, 0.0)
+    m = LimitedChatModel(FlakyModel(fail_times=1), budget, limiter, retries=2)
+    out = await m.ainvoke([])
+    assert out.completion == "ok"
+    assert slept and max(slept) >= 30  # waited (429 cool-down), did not fail
+    assert limiter._cooldown_until > 0  # every other caller waits too
+    assert budget.calls == 2 and budget.input_tokens == 100 and budget.output_tokens == 7
+
+
+async def test_call_cap_is_enforced_before_the_request():
+    budget = LLMBudget(15, 1)
+    inner = FlakyModel(fail_times=0)
+    m = LimitedChatModel(inner, budget, AsyncRateLimiter(1, 0.0), retries=0)
+    await m.ainvoke([])
+    with pytest.raises(LLMBudgetExceeded):
+        await m.ainvoke([])
+    assert inner.calls == 1  # the second request was never sent
+
+
+def test_browser_use_and_intent_parsing_share_one_limiter():
+    from app.adapters.browser_use_adapter import default_limiter
+    from app.agent.llm import get_limiter, get_llm
+
+    assert default_limiter() is get_limiter() is get_llm()._limiter
 
 
 # ---------------------------------------------------------------- adapter logic (no browser)
@@ -166,18 +274,24 @@ async def test_list_slots_parses_sorts_and_detects_logout():
         await a.list_slots("passport")
 
 
-async def test_payment_stop_is_cached_across_graph_reruns():
+async def test_payment_stop_is_cached_across_graph_reruns(monkeypatch):
+    """LLM path (when the deterministic fee check finds nothing)."""
     slot = SlotInfo("visa-1", "visa", datetime(2026, 12, 1, 9))
     runner = ScriptedRunner(
         BookOut(state="payment_required", fee_text="I confirm paying 150 EGP"),
         BookOut(state="booked", booking_ref=" MB-1234 "),
     )
     a = adapter(runner)
+
+    async def no_fee_found(slot):
+        return None
+
+    monkeypatch.setattr(a, "_detect_fee", no_fee_found)
     for _ in range(2):  # the graph re-runs `book` on resume: no second LLM task
         with pytest.raises(PaymentConfirmationRequired) as e:
             await a.book(slot, "Demo User")
         assert (e.value.amount, e.value.currency) == ("150", "EGP")
-    assert len(runner.calls) == 1
+    assert len(runner.calls) == 1 and a.budget.calls == 2
     assert "do NOT tick" in runner.calls[0]["task"]
     result = await a.book(slot, "Demo User", payment_confirmed=True)
     assert result.ref == "MB-1234" and result.paid
@@ -188,7 +302,7 @@ async def test_payment_stop_is_cached_across_graph_reruns():
 # ---------------------------------------------------------------- mode selection
 
 
-def test_registry_uses_browser_use_only_when_forced(tmp_path):
+async def test_registry_uses_browser_use_only_when_forced(tmp_path):
     site = FakeSite({"passport": [1]})
     made = []
 
@@ -204,14 +318,11 @@ def test_registry_uses_browser_use_only_when_forced(tmp_path):
     reg = AdapterRegistry(
         SessionStore(tmp_path), det, mode_for=modes.__getitem__, forced_factory=forced
     )
-    import asyncio
-
-    asyncio.run(reg.get("t1", 1, "mock"))
-    asyncio.run(reg.get("t2", 2, "mock"))
+    await reg.get("t1", 1, "mock")
+    await reg.get("t2", 2, "mock")
     assert made == ["playwright", "browser_use"]
     # no mode_for (the monitoring worker): always the deterministic adapter
-    AdapterRegistry(SessionStore(tmp_path), det, forced_factory=forced)
-    asyncio.run(AdapterRegistry(SessionStore(tmp_path), det).get("t3", 2, "mock"))
+    await AdapterRegistry(SessionStore(tmp_path), det, forced_factory=forced).get("t3", 2, "mock")
     assert made[-1] == "playwright"
 
 
@@ -231,7 +342,6 @@ def test_mode_set_and_label():
 
 
 async def test_budget_stop_tells_the_user(tmp_path):
-    from app.adapters.registry import AdapterRegistry as Reg
     from app.agent.conversation import ConversationStore
     from app.agent.graph import GraphDeps
     from app.agent.intent import BookingIntent
@@ -248,7 +358,7 @@ async def test_budget_stop_tells_the_user(tmp_path):
 
     sessions = SessionStore(tmp_path)
     sessions.save(1, "mock", {"ok": True})
-    reg = Reg(sessions, lambda s, st: OverBudget(site, st))
+    reg = AdapterRegistry(sessions, lambda s, st: OverBudget(site, st))
     notifier = FakeNotifier()
     coord = BookingCoordinator(
         BookingRunner(GraphDeps(reg, BookingLedger())), reg, RequestStore(),
@@ -265,43 +375,51 @@ async def test_budget_stop_tells_the_user(tmp_path):
 # ---------------------------------------------------------------- real browser-use, fake model
 
 
-class ScriptedModel:
-    """pydantic-ai FunctionModel script: per task a list of python cells, then the delivery.
+def idx(state: str, pattern: str) -> int:
+    """Index of the first interactive element whose line matches `pattern`."""
+    m = re.search(rf"\[(\d+)\]<[^\n]*{pattern}", state)
+    assert m, f"no element matching {pattern!r} in:\n{state[-1500:]}"
+    return int(m.group(1))
 
-    The delivery is finish_from_repl('out'): the result is the `out` variable the cells built
-    from the real page, so nothing is faked on the way back.
+
+def typed(state: str, pattern: str, secret: str) -> dict:
+    """Type a secret placeholder: the real value is substituted by browser-use, unseen."""
+    return {"input": {"index": idx(state, pattern), "text": f"<secret>{secret}</secret>"}}
+
+
+def done(data: dict) -> list[dict]:
+    return [{"done": {"success": True, "data": data}}]
+
+
+class ScriptedChat:
+    """A chat model that plays the agent: per task a list of step functions(state) -> actions.
+
+    It sees exactly what Gemini would see (the browser_use messages), so the test can assert
+    that secrets never appear there.
     """
 
-    def __init__(self, tasks):
-        self.tasks = list(tasks)
-        self.cell = 0
-        self.seen: list[str] = []  # everything the "model" received
+    model = "scripted"
 
-    def __call__(self, messages, info: AgentInfo) -> ModelResponse:
-        self.seen.append(repr(messages))
-        cells = self.tasks[0]
-        if self.cell < len(cells):
-            self.cell += 1
-            return ModelResponse(parts=[ToolCallPart("python", {"code": cells[self.cell - 1]})])
-        self.tasks.pop(0)
-        self.cell = 0
-        return ModelResponse(parts=[ToolCallPart("finish_from_repl", {"expression": "out"})])
+    def __init__(self):
+        self.tasks: list[list] = []
+        self.step = 0
+        self.seen: list[str] = []
 
-
-def q(testid: str) -> str:
-    return f"document.querySelector('[data-testid={testid}]')"
-
-
-def fill(testid: str, secret: str) -> str:
-    return f'js("{q(testid)}.focus()")\ntype_secret("{secret}")\n'
-
-
-def click(testid: str) -> str:
-    return f'js("{q(testid)}.click()")\nwait_for_load()\n'
-
-
-def has(testid: str) -> str:
-    return f'js("return !!{q(testid)}")'
+    async def ainvoke(self, messages, output_format=None, **kw):
+        text = "\n".join(str(getattr(m, "content", "")) for m in messages)
+        self.seen.append(text)
+        state = text[text.rfind("<browser_state>") :]
+        actions = self.tasks[0][self.step](state)
+        self.step += 1
+        if self.step == len(self.tasks[0]):
+            self.tasks.pop(0)
+            self.step = 0
+        out = output_format.model_validate({"memory": "scripted", "action": actions})
+        usage = ChatInvokeUsage(
+            prompt_tokens=len(text) // 4, prompt_cached_tokens=0, prompt_cache_creation_tokens=0,
+            prompt_image_tokens=0, completion_tokens=20, total_tokens=len(text) // 4 + 20,
+        )  # fmt: skip
+        return ChatInvokeCompletion(completion=out, usage=usage)
 
 
 @pytest.fixture(scope="module")
@@ -310,90 +428,108 @@ def site():
         yield url
 
 
-LOGIN_CELLS = [
-    'goto_url("http://offsite.invalid/")',  # must be refused by the domain guard
-    'goto_url(BASE + "/login")\nwait_for_load()\n'
-    + fill("username", "username")
-    + fill("password", "password")
-    + click("login-submit")
-    + f'out = {{"state": "otp_required" if {has("otp-input")} else "error"}}',
-]
-OTP_CELLS = [
-    fill("otp-input", "otp")
-    + click("otp-submit")
-    + f'out = {{"state": "logged_in" if {has("current-user")} else "wrong_otp"}}'
-]
-SLOTS_CELLS = [
-    'goto_url(BASE + "/services/visa/slots")\nwait_for_load()\n'
-    "rows = js(\"return [...document.querySelectorAll('[data-testid=slot]')]"
-    '.map(r => [r.dataset.slotId, r.dataset.start])")\n'
-    f'out = {{"logged_in": {has("current-user")}, '
-    '"slots": [{"id": i, "start": st} for i, st in rows]}'
-]
-FEE_CELLS = [
-    'goto_url(BASE + "/book/" + SLOT)\nwait_for_load()\n'
-    f"label = js(\"return {q('confirm-payment')}.closest('label').innerText\")\n"
-    'out = {"state": "payment_required", "fee_text": label}'
-]
-BOOK_CELLS = [
-    fill("full-name", "full_name")
-    + click("confirm-payment")
-    + click("book-submit")
-    + f'out = {{"state": "booked", "booking_ref": js("return {q("booking-ref")}.innerText")}}'
-]
-
-
-def with_vars(cells: list[str], **v: str) -> list[str]:
-    prefix = "".join(f"{k} = {val!r}\n" for k, val in v.items())
-    return [prefix + c for c in cells]
-
-
 @pytest.mark.browser
-async def test_real_browser_use_drives_mock_site_without_llm(site, tmp_path):
+async def test_real_browser_use_drives_mock_site_without_llm(site):
     STATE.reset()
     STATE.add_slot("visa", datetime.now().replace(microsecond=0) + timedelta(days=2))
-    model = ScriptedModel(
-        [
-            with_vars(LOGIN_CELLS, BASE=site),
-            OTP_CELLS,
-            with_vars(SLOTS_CELLS, BASE=site),
-        ]
-    )
-    a = BrowserUseAdapter(
-        site, None, services={"visa": "Visa Appointment"}, llm=FunctionModel(model)
-    )
-    store = SessionStore(tmp_path)
+    chat = ScriptedChat()
+    a = BrowserUseAdapter(site, None, services={"visa": "Visa Appointment"}, llm=chat)
     try:
+        # login (the task URL /login is opened without a model call)
+        chat.tasks.append(
+            [
+                lambda s: [{"navigate": {"url": "http://offsite.invalid/"}}],  # refused
+                lambda s: [{"navigate": {"url": f"{site}/login"}}],
+                lambda s: [
+                    typed(s, "name=username", "username"),
+                    typed(s, "type=password", "password"),
+                    {"click": {"index": idx(s, "type=submit")}},
+                ],
+                lambda s: done({"state": "otp_required" if "name=code" in s else "error"}),
+            ]
+        )  # fmt: skip
         assert await a.login("demo", "demo123") is LoginStatus.OTP_REQUIRED
-        assert "not in allowed_domains" in model.seen[1]  # refused by the domain guard
-        code = httpx.get(f"{site}/admin/otp/demo", headers=ADMIN).json()["otp"]
+        assert "offsite.invalid" in a.blocked_requests  # aborted at the network level
+        code = STATE.last_otp["demo"]
+
+        chat.tasks.append(
+            [
+                lambda s: [
+                    typed(s, "name=code", "otp"),
+                    {"click": {"index": idx(s, "type=submit")}},
+                ],
+                lambda s: done({"state": "wrong_otp" if "/login" in s else "logged_in"}),
+            ]
+        )
         await a.submit_otp(code)
         assert await a.check_session()
 
+        free = STATE.free_slots("visa")
+
+        def read_slots(s):
+            assert all(f"/book/{x.id}" in s for x in free)  # visible to the model via href
+            return done(
+                {
+                    "logged_in": True,
+                    "slots": [{"id": x.id, "start": x.start.isoformat()} for x in free],
+                }
+            )
+
+        chat.tasks.append(
+            [lambda s: [{"navigate": {"url": f"{site}/services/visa/slots"}}], read_slots]
+        )
         slots = await a.list_slots("visa")
-        assert [s.id for s in slots] == [s.id for s in STATE.free_slots("visa")]
+        assert [x.id for x in slots] == [x.id for x in free]
         slot = slots[0]
 
-        # paid service: the agent reports the fee and does NOT submit
-        model.tasks.append(with_vars(FEE_CELLS, BASE=site, SLOT=slot.id))
-        with pytest.raises(PaymentConfirmationRequired) as e:
-            await a.book(slot, "Demo User")
-        assert (e.value.amount, e.value.currency) == ("150", "EGP")
-        assert not STATE.bookings
+        # paid service: the fee is detected deterministically -> 0 LLM calls, nothing submitted
+        calls_before = a.budget.calls
+        for _ in range(2):  # the graph re-runs `book` on resume
+            with pytest.raises(PaymentConfirmationRequired) as e:
+                await a.book(slot, "Demo User")
+            assert (e.value.amount, e.value.currency) == ("150", "EGP")
+        assert a.budget.calls == calls_before and not STATE.bookings
 
         # the user pressed [Pay]
-        model.tasks.append(BOOK_CELLS)
+        chat.tasks.append(
+            [
+                lambda s: [
+                    typed(s, "name=full_name", "full_name"),
+                    {"click": {"index": idx(s, "type=checkbox")}},
+                    {"click": {"index": idx(s, "type=submit")}},
+                ],
+                lambda s: done(
+                    {"state": "booked", "booking_ref": re.search(r"MB-\w+", s).group(0)}
+                ),
+            ]
+        )  # fmt: skip
         result = await a.book(slot, "Demo User", payment_confirmed=True)
         booking = next(iter(STATE.bookings.values()))
         assert len(STATE.bookings) == 1 and booking.paid and result.paid
         assert result.ref == booking.ref and booking.full_name == "Demo User"
 
-        store.save(7, "mock", await a.export_state())  # stored encrypted, like Playwright's
-        assert store.load(7, "mock")["cookies"]
-        assert a.budget.tasks == 5 and a.budget.calls == len(model.seen)
+        state = await a.export_state()  # stored encrypted by SessionStore, like Playwright's
+        assert state["cookies"]
+        assert a.budget.calls == len(chat.seen) and a.budget.tasks == 4, a.budget.summary()
+        assert a.budget.input_tokens > 0
     finally:
         await a.close()
 
-    everything = "\n".join(model.seen)
+    everything = "\n".join(chat.seen)
     for secret in ("demo123", code, "Demo User"):
         assert secret not in everything  # secrets never reached the model
+
+
+@pytest.mark.browser
+async def test_network_guard_blocks_requests_to_other_hosts(site):
+    a = BrowserUseAdapter(site, None, task_runner=ScriptedRunner())
+    try:
+        page = await a._page()
+        await page.goto(site + "/login")
+        await page.evaluate(
+            "fetch('http://example.invalid/x').catch(() => null)"  # page-initiated request
+        )
+        await page.wait_for_timeout(300)
+        assert "example.invalid" in a.blocked_requests
+    finally:
+        await a.close()

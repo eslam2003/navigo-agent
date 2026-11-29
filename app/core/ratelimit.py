@@ -59,8 +59,9 @@ async def with_retry(
     limiter: AsyncRateLimiter | None = None,
     base: float = 2.0,
     cap: float = 60.0,
-    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    sleep: Callable[[float], Awaitable[None]] | None = None,
 ) -> T:
+    sleep = sleep or asyncio.sleep  # resolved at call time (patchable in tests)
     attempt = 0
     while True:
         try:
