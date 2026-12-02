@@ -153,6 +153,25 @@ layer has to limit the damage.
    approval (CLAUDE.md rule 5), and the user's **informed consent**: a clear message in the bot
    saying that the agent acts on the site in their name and what the risk is, accepted with a
    button and stored in the audit log.
+8. **Nusuk (nusuk.sa): investigated, automation refused, stopped** [residual]. The owner
+   approved it for personal use under strict rules:
+   - owner only;
+   - interactive login;
+   - no LLM;
+   - no CAPTCHA or bot-protection bypass;
+   - checks at least 15 min apart, at most about 40 a day, and hours of back-off on errors;
+   - booking only on a button press.
+
+   The investigation (`docs/nusuk-investigation.md`) found that every automated browser gets
+   HTTP 406 (code `01070019`), while the same IP without browser automation succeeds. That is
+   a deliberate refusal of automation, not a configuration error. Per the rules, nothing was
+   done to evade it:
+   - no stealth flags;
+   - no CDP attach to a real profile;
+   - no private API calls with copied sessions.
+
+   Nusuk is NOT in `ALLOWED_SITE_HOSTS`, and no adapter exists. It may be reopened only through
+   an official integration (the Ministry's "Takamulat" portal).
 
 ## 6. Production checklist (VPS: document only)
 - [ ] **BLOCKING: rotate the leaked keys (incident 2026-11-28) before any deployment or real-site

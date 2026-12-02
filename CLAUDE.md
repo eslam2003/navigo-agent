@@ -11,6 +11,13 @@
 4. Duplicate bookings are prevented by an idempotency key `(user, service, slot)`.
 5. Only `mock_site` is targeted. No real third-party site (including Nusuk) until the owner
    explicitly approves it. Enforced by `ALLOWED_SITE_HOSTS`.
+   - Nusuk was approved for the owner's personal use only, then **stopped** on 2026-12-02: it
+     refuses automated browsers (HTTP 406, code `01070019`). See `docs/nusuk-investigation.md`
+     and SECURITY.md 5.8.
+   - Never add stealth or anti-detection, never attach to a real browser profile, and never
+     call its private APIs to get around this.
+   - Diagnostics: `scripts/nusuk_probe.py` (low volume). `scripts/redact_recording.py` cleans
+     codegen and HAR output before anyone reads it. Raw recordings stay outside the repo.
 6. Booking and payment require the user to press a Telegram inline button. The LLM only parses
    intent and plans.
 
