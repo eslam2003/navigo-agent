@@ -9,6 +9,24 @@ free, it keeps checking within rate limits.
 > Only the bundled `mock_site` is targeted. No real third-party site is used until the owner
 > explicitly approves it.
 
+## Rawdah reminder assistant
+
+A separate helper around the user's **own manual** Rawdah (الروضة الشريفة) booking in the Nusuk
+app. It **never contacts Nusuk** (no browser, no HTTP to any Nusuk host, no LLM) — it only
+explains the official steps, links the app, and schedules Telegram reminders.
+
+- `/rawdah` — how-to steps, app links, and a checklist. Natural language works too:
+  "فكرني بكرة الساعة ٩ أحجز الروضة", or tell it your confirmed permit time
+  ("ميعاد تصريحي بكرة ١٠") to be reminded a few hours and an hour before.
+- `/myrawdah` — list and cancel your reminders.
+- It refuses and never stores any secret data (password/OTP/passport/ID/visa).
+
+Reminders are Fernet-encrypted in Redis and fired by the Celery worker (the `scan_reminders`
+beat task) through the same event pipeline as monitoring. Config: `REMINDER_TIMEZONE`,
+`REMINDER_PREVISIT_OFFSETS_HOURS`, `REMINDER_MAX_PER_USER`, `REMINDER_HORIZON_DAYS`,
+`REMINDER_SCAN_SECONDS` (see `.env.example`). Investigation of why Nusuk itself is not automated
+is in [docs/nusuk-investigation.md](docs/nusuk-investigation.md).
+
 ## Requirements
 
 - Windows / Linux / macOS

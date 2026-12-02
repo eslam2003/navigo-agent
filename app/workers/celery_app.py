@@ -23,6 +23,7 @@ celery_app = Celery(
 # Scan often enough to honour short local intervals; each request still respects its own
 # next_check_at (>= MONITOR_MIN_INTERVAL_SECONDS + jitter).
 SCAN_EVERY_SECONDS = max(5.0, min(30.0, settings.monitor_interval_seconds / 6))
+REMINDER_SCAN_SECONDS = settings.reminder_scan_seconds
 
 
 @after_setup_logger.connect
@@ -44,6 +45,11 @@ celery_app.conf.update(
             "schedule": SCAN_EVERY_SECONDS,
             # a missed scan is simply skipped; the next one picks up due requests
             "options": {"expires": SCAN_EVERY_SECONDS},
-        }
+        },
+        "reminder-scan": {
+            "task": "app.workers.tasks.scan_reminders",
+            "schedule": REMINDER_SCAN_SECONDS,
+            "options": {"expires": REMINDER_SCAN_SECONDS},
+        },
     },
 )

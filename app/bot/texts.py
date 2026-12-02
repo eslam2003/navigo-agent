@@ -16,7 +16,10 @@ T = {
             "• «احجزلي أقرب ميعاد تجديد جواز سفر، ولو مفيش راقب وبلّغني»\n"
             "• «عايز كشف أسنان الأسبوع الجاي الصبح»\n\n"
             "مش هحجز ولا هدفع أي حاجة غير لما تدوس «تأكيد» بنفسك.\n"
-            "الأوامر: /help /status /cancel /reset /lang\n\nالخدمات المتاحة:\n{services}"
+            "🕌 وللروضة الشريفة: اكتب /rawdah — بساعدك تحجز بنفسك من تطبيق نسك وأفكّرك بالميعاد "
+            "(مش بحجز نسك).\n"
+            "الأوامر: /help /status /cancel /rawdah /myrawdah /reset /lang\n\n"
+            "الخدمات المتاحة:\n{services}"
         ),
         "delete_confirm": (
             "⚠️ ده هيمسح كل بياناتك عندنا: الطلبات، وجلسات الدخول المحفوظة، والمحادثة، "
@@ -155,6 +158,59 @@ T = {
         "failed": "معلش حصلت مشكلة وأنا بحجز 😕 جرب تاني كمان شوية.",
         "btn_done": "تمام 👍",
         "btn_expired": "الزرار ده اتنفّذ قبل كده أو خلص وقته.",
+        # --- Rawdah reminder assistant (never touches Nusuk; steps mirror
+        #     docs/nusuk-investigation.md) ---
+        "rawdah_info": (
+            "🕌 حجز تصريح الروضة الشريفة بيتم من تطبيق نسك بنفسك. أنا مش بحجز ولا بدخل حسابك، "
+            "وأنا هنا بس أساعدك وأفكّرك.\n\n"
+            "الخطوات في التطبيق:\n"
+            "1) افتح تطبيق نسك واعمل تسجيل دخول.\n"
+            "2) من الخدمات اختار «تصريح زيارة الروضة الشريفة».\n"
+            "3) اختار اليوم والوقت من المتاح.\n"
+            "4) أصدر التصريح. ولو مفيش مواعيد، التطبيق فيه حجز فوري وقائمة انتظار.\n\n"
+            "اتأكد الأول:\n"
+            "• حسابك في نسك مفعّل وموثّق.\n"
+            "• جواز سفرك وبياناتك مربوطة بالحساب.\n\n"
+            "حمّل تطبيق نسك:\n"
+            "• آيفون: https://apps.apple.com/app/id6469515422\n"
+            "• أندرويد: https://play.google.com/store/apps/details?id=com.moh.nusukapp\n\n"
+            "عايزني أفكّرك؟ اكتب مثلاً «فكرني بكرة الساعة ٩ الصبح أحجز الروضة»، أو قولّي ميعاد "
+            "تصريحك عشان أفكّرك قبله: «ميعاد تصريحي بكرة ١٠ الصبح».\n"
+            "⚠️ ومتبعتش هنا باسورد ولا OTP ولا رقم جواز/هوية — مش محتاجهم خالص."
+        ),
+        "rawdah_once_set": (
+            "⏰ تمام، هفكّرك {when} تحجز الروضة من تطبيق نسك. شوف تذكيراتك بـ /myrawdah."
+        ),
+        "rawdah_previsit_set": (
+            "⏰ تمام، سجّلت ميعاد تصريحك: {when}. هفكّرك قبله بـ {offsets}. /myrawdah للتفاصيل."
+        ),
+        "rawdah_previsit_too_soon": (
+            "ميعاد تصريحك ({when}) قريّب أوي، مفيش وقت لتنبيه قبله. لو عايز تنبيه في وقت معيّن "
+            "اكتب «فكرني ...»."
+        ),
+        "rawdah_needs_time": (
+            "قولّي الميعاد بالظبط كده: «بكرة الساعة ٩ الصبح»، أو «النهارده ٥ العصر»، "
+            "أو «بعد ساعتين»."
+        ),
+        "rawdah_past": "الميعاد ده عدّى خلاص ⏳ اديني ميعاد في المستقبل.",
+        "rawdah_too_far": "الميعاد بعيد أوي (أقصى {days} يوم). قرّبه شوية.",
+        "rawdah_limit": "عندك {n} تذكيرات وده الحد الأقصى. امسح واحد الأول بـ /myrawdah.",
+        "rawdah_list_head": "🗓 تذكيرات الروضة بتاعتك:",
+        "rawdah_list_item": "{n}) {desc} — {when}",
+        "rawdah_list_empty": (
+            "مفيش عندك تذكيرات للروضة دلوقتي. اكتب /rawdah تعرف إزاي تحجز، أو «فكرني ...»."
+        ),
+        "rawdah_kind_once": "تذكير",
+        "rawdah_kind_previsit": "قبل ميعاد التصريح",
+        "btn_rawdah_cancel": "🗑 امسح",
+        "rawdah_cancelled": "تمام، مسحت التذكير ده.",
+        "rawdah_cancel_notfound": "التذكير ده مش موجود أو خلص خلاص.",
+        "rawdah_refuse_personal": (
+            "🚫 بلاش تبعت بياناتك السرية هنا (باسورد/OTP/رقم جواز/هوية/تأشيرة). أنا مش بحجز ولا "
+            "محتاج أي بيانات منها، واحجز بنفسك من تطبيق نسك. (ماحفظتش رسالتك.)"
+        ),
+        "rawdah_due_once": "🔔 افتكر تحجز تصريح الروضة الشريفة من تطبيق نسك 🕌",
+        "rawdah_due_previsit": "🔔 فاضل {lead} على ميعاد زيارتك للروضة الشريفة 🕌 جهّز نفسك.",
     },
     "en": {
         "help": (
@@ -163,7 +219,10 @@ T = {
             '• "Book the nearest passport renewal slot; if none, monitor and notify me"\n'
             '• "Dental check-up next week, mornings"\n\n'
             "I never book or pay without you pressing Confirm.\n"
-            "Commands: /help /status /cancel /reset /lang\n\nAvailable services:\n{services}"
+            "🕌 For Al-Rawdah: send /rawdah — I help you book it yourself in the Nusuk app and "
+            "remind you (I don't book Nusuk).\n"
+            "Commands: /help /status /cancel /rawdah /myrawdah /reset /lang\n\n"
+            "Available services:\n{services}"
         ),
         "delete_confirm": (
             "⚠️ This deletes all your data here: requests, saved login sessions, the "
@@ -313,6 +372,59 @@ T = {
         "failed": "Sorry, something went wrong while booking 😕 Please try again in a bit.",
         "btn_done": "OK 👍",
         "btn_expired": "This button was already used or has expired.",
+        # --- Rawdah reminder assistant (never touches Nusuk) ---
+        "rawdah_info": (
+            "🕌 A Rawdah permit is booked by you, in the Nusuk app. I never book and never sign "
+            "into your account — I only help and remind you.\n\n"
+            "Steps in the app:\n"
+            "1) Open the Nusuk app and sign in.\n"
+            '2) Under services, choose "Permit to visit Al-Rawdah Al-Sharifah".\n'
+            "3) Pick an available date and time.\n"
+            "4) Issue the permit. If none are free, the app has instant booking and a waitlist.\n\n"
+            "Check first:\n"
+            "• Your Nusuk account is active and verified.\n"
+            "• Your passport/details are linked to the account.\n\n"
+            "Get the app:\n"
+            "• iPhone: https://apps.apple.com/app/id6469515422\n"
+            "• Android: https://play.google.com/store/apps/details?id=com.moh.nusukapp\n\n"
+            'Want a reminder? Say e.g. "remind me tomorrow 9am to book Rawdah", or tell me your '
+            'permit time so I remind you before it: "my permit is tomorrow 10am".\n'
+            "⚠️ Never send a password, OTP or passport/ID number here — I don't need them."
+        ),
+        "rawdah_once_set": (
+            "⏰ OK, I'll remind you {when} to book Rawdah in the Nusuk app. See /myrawdah."
+        ),
+        "rawdah_previsit_set": (
+            "⏰ OK, saved your permit time: {when}. I'll remind you {offsets} before it. "
+            "/myrawdah for details."
+        ),
+        "rawdah_previsit_too_soon": (
+            "Your permit time ({when}) is too soon for a reminder before it. For a reminder at a "
+            'specific time, say "remind me ...".'
+        ),
+        "rawdah_needs_time": (
+            'Tell me the exact time, like "tomorrow 9am", "today 5pm", or "in 2 hours".'
+        ),
+        "rawdah_past": "That time has already passed ⏳ Give me a time in the future.",
+        "rawdah_too_far": "That's too far ahead (max {days} days). Pick something sooner.",
+        "rawdah_limit": "You have {n} reminders, the maximum. Delete one first with /myrawdah.",
+        "rawdah_list_head": "🗓 Your Rawdah reminders:",
+        "rawdah_list_item": "{n}) {desc} — {when}",
+        "rawdah_list_empty": (
+            'No Rawdah reminders right now. Send /rawdah for how to book, or "remind me ...".'
+        ),
+        "rawdah_kind_once": "reminder",
+        "rawdah_kind_previsit": "before permit time",
+        "btn_rawdah_cancel": "🗑 Delete",
+        "rawdah_cancelled": "OK, I deleted that reminder.",
+        "rawdah_cancel_notfound": "That reminder doesn't exist or is already done.",
+        "rawdah_refuse_personal": (
+            "🚫 Please don't send secret data here (password/OTP/passport/ID/visa). I never book "
+            "and don't need any of it — book yourself in the Nusuk app. (I didn't save your "
+            "message.)"
+        ),
+        "rawdah_due_once": "🔔 Reminder: book your Rawdah permit in the Nusuk app 🕌",
+        "rawdah_due_previsit": "🔔 {lead} until your Rawdah visit 🕌 Get ready.",
     },
 }
 
@@ -353,6 +465,32 @@ def payment_question(amount: str | None, currency: str | None, lang: str) -> str
 
 def fmt_slot(start: datetime, lang: str) -> str:
     return f"{fmt_date(start.date(), lang)} — {start:%H:%M}"
+
+
+def fmt_when(dt: datetime, lang: str) -> str:
+    """A reminder's date+time, already converted to local wall-clock by the caller."""
+    return fmt_slot(dt, lang)
+
+
+def hours_text(hours: float, lang: str) -> str:
+    """A short duration like '3 hours' / '٣ ساعات' for reminder lead times."""
+    if hours < 1:
+        minutes = round(hours * 60)
+        return f"{minutes} دقيقة" if lang == "ar" else f"{minutes} min"
+    h = int(hours) if float(hours).is_integer() else round(hours, 1)
+    if lang == "ar":
+        if h == 1:
+            return "ساعة"
+        if h == 2:
+            return "ساعتين"
+        if 3 <= h <= 10:
+            return f"{h} ساعات"
+        return f"{h} ساعة"
+    return "1 hour" if h == 1 else f"{h} hours"
+
+
+def join_and(parts: list[str], lang: str) -> str:
+    return (" و" if lang == "ar" else " and ").join(parts)
 
 
 def date_text(i: BookingIntent) -> str:

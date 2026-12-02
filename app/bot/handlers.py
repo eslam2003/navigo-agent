@@ -19,6 +19,7 @@ from app.agent.prefs import resolve_language
 from app.bot.access import AccessStore, clean_text
 from app.bot.booking import BookingCoordinator
 from app.bot.dialogue import respond
+from app.bot.rawdah import RawdahAssistant, has_personal_data, is_rawdah, parse_cancel
 from app.bot.texts import services_list, t
 from app.core.audit import audit
 from app.core.config import get_settings
@@ -91,6 +92,42 @@ async def cmd_help(message: Message, coordinator: BookingCoordinator) -> None:
 async def cmd_status(message: Message, coordinator: BookingCoordinator) -> None:
     lang = user_lang(message, coordinator)
     await message.answer(coordinator.status_text(message.from_user.id, lang))
+
+
+@router.message(Command("rawdah"))
+async def cmd_rawdah(
+    message: Message, coordinator: BookingCoordinator, rawdah: RawdahAssistant
+) -> None:
+    uid, chat_id = message.from_user.id, message.chat.id
+    arg = (message.text or "").split(maxsplit=1)[1:]
+    async with coordinator.user_lock(uid):
+        lang = user_lang(message, coordinator, arg[0] if arg else None)
+        if arg and arg[0].strip():
+            await rawdah.handle_text(uid, chat_id, lang, clean_text(arg[0]))
+        else:
+            await rawdah.show_info(chat_id, lang)
+
+
+@router.message(Command("myrawdah"))
+async def cmd_myrawdah(
+    message: Message, coordinator: BookingCoordinator, rawdah: RawdahAssistant
+) -> None:
+    uid = message.from_user.id
+    async with coordinator.user_lock(uid):
+        await rawdah.list_reminders(uid, message.chat.id, user_lang(message, coordinator))
+
+
+@router.callback_query(F.data.startswith("rem:cancel:"))
+async def on_rawdah_cancel(
+    cb: CallbackQuery, coordinator: BookingCoordinator, rawdah: RawdahAssistant
+) -> None:
+    uid, lang = cb.from_user.id, user_lang(cb, coordinator)
+    chat_id = cb.message.chat.id if cb.message else uid
+    rid = parse_cancel(cb.data)
+    await cb.answer()
+    if rid is not None:
+        async with coordinator.user_lock(uid):
+            await rawdah.cancel(uid, chat_id, lang, rid)
 
 
 @router.message(Command("lang"))
@@ -219,11 +256,14 @@ async def cmd_delete_my_data(message: Message, coordinator: BookingCoordinator) 
 
 
 @router.callback_query(F.data.in_({"del:yes", "del:no"}))
-async def on_delete_button(cb: CallbackQuery, bot: Bot, coordinator: BookingCoordinator) -> None:
+async def on_delete_button(
+    cb: CallbackQuery, bot: Bot, coordinator: BookingCoordinator, rawdah: RawdahAssistant
+) -> None:
     uid, lang = cb.from_user.id, user_lang(cb, coordinator)
     if cb.data == "del:yes":
         async with coordinator.user_lock(uid):
             counts = await coordinator.delete_user_data(uid)
+            await rawdah.delete_user(uid)  # also wipe Rawdah reminders
         text = t(lang, "delete_done", **counts)  # lang captured before prefs were deleted
     else:
         text = t(lang, "delete_kept")
@@ -301,7 +341,9 @@ async def on_approve_button(cb: CallbackQuery, bot: Bot, access: AccessStore) ->
 
 
 @router.message(F.text & ~F.text.startswith("/"))
-async def on_text(message: Message, bot: Bot, coordinator: BookingCoordinator) -> None:
+async def on_text(
+    message: Message, bot: Bot, coordinator: BookingCoordinator, rawdah: RawdahAssistant
+) -> None:
     uid, chat_id = message.from_user.id, message.chat.id
     # One lock per user: replies stay in the same order as the user's messages.
     async with coordinator.user_lock(uid):
@@ -314,6 +356,12 @@ async def on_text(message: Message, bot: Bot, coordinator: BookingCoordinator) -
         if not text:
             return
         lang = user_lang(message, coordinator, text)
+
+        # Rawdah assistant (no Nusuk, no LLM): refuse secret data anywhere, and own any Rawdah
+        # message before it can reach the booking flow / the LLM.
+        if has_personal_data(text) or is_rawdah(text):
+            await rawdah.handle_text(uid, chat_id, lang, text)
+            return
         manual = coordinator.prefs.get(uid).lang_source == "manual"
         ctx = coordinator.conversations.get(uid)
         replies, progress_id = await run_with_progress(

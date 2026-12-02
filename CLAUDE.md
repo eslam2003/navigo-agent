@@ -119,6 +119,30 @@
 - `BookingRequest.from_json` ignores unknown fields (mixed versions don't crash), but after
   changing the model still restart the bot AND the worker.
 
+## Rawdah reminder assistant
+- A helper AROUND the user's own manual Rawdah booking in the Nusuk app. It **never contacts
+  Nusuk**: no browser, no adapter, no HTTP to any Nusuk host, and **no LLM** (all detection is
+  deterministic regex + `app/agent/when.py`). A test (`tests/test_rawdah.py`) asserts the feature
+  files reference no Nusuk host and import no network/adapter code.
+- Commands: `/rawdah` (how-to steps + app links + checklist, from `docs/nusuk-investigation.md`),
+  `/myrawdah` (list + cancel buttons). Natural language also works ("فكرني بكرة الساعة ٩ أحجز
+  الروضة", "ميعاد تصريحي بكرة ١٠"). `app/bot/rawdah.py` routes these in `handlers.on_text` BEFORE
+  the booking dialogue/LLM.
+- Two reminder kinds (`app/agent/reminders.py`): `once` (a single time the user picks) and
+  `previsit` (once the user states their confirmed permit time, reminders fire at
+  `REMINDER_PREVISIT_OFFSETS_HOURS` before it, default 3 h then 1 h).
+- Times are parsed in `REMINDER_TIMEZONE` (default `Africa/Cairo`) and stored as epochs.
+- Storage is Redis, **Fernet-encrypted at rest** (chat id + the user's note), shared with the
+  worker, same TTL/`/deletemydata`/audit rules as other personal data. Audit events:
+  `rawdah_reminder_set|cancelled|delivered`, `rawdah_personal_data_refused`.
+- Delivery reuses the monitoring pipeline: the worker beat task `scan_reminders`
+  (`app/workers/reminders.py`, every `REMINDER_SCAN_SECONDS`) publishes `reminder_due` on
+  `navigo:events`; the bot consumer routes it to `RawdahAssistant.deliver`. Firing is
+  at-most-once per stage (a duplicate message is worse than a missed one here).
+- The bot **refuses** any message containing secret data (password/OTP/passport/ID/visa markers)
+  and does not store it — anywhere, not only in Rawdah context.
+- Nusuk itself stays blocked (see rule 5). This feature does not change `ALLOWED_SITE_HOSTS`.
+
 ## Persistence (Phase 7)
 - `PERSISTENCE=postgres` (default) or `memory` (tests, quick runs). With postgres the bot keeps
   graph checkpoints, the booking ledger and the audit trail in Postgres, so a confirmation that

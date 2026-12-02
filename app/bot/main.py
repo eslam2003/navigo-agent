@@ -19,12 +19,14 @@ from app.adapters.session_store import SessionStore
 from app.agent.conversation import ConversationStore
 from app.agent.graph import GraphDeps
 from app.agent.prefs import RedisPrefsStore
+from app.agent.reminders import RedisReminderStore
 from app.agent.requests import BookingLedger, Ledger, RedisRequestStore
 from app.agent.runner import BookingRunner
 from app.bot.access import AccessMiddleware, AccessStore, RedisAccessStore
 from app.bot.booking import BookingCoordinator
 from app.bot.handlers import router
 from app.bot.notifier import TelegramNotifier
+from app.bot.rawdah import RawdahAssistant
 from app.core import audit as audit_log
 from app.core.config import get_settings
 from app.core.logging import setup_logging
@@ -35,9 +37,11 @@ log = logging.getLogger(__name__)
 
 COMMANDS = {
     "ar": [("help", "إزاي تستخدم NaviGo"), ("status", "طلباتي"), ("cancel", "إلغاء الطلبات"),
+           ("rawdah", "مساعد حجز الروضة"), ("myrawdah", "تذكيرات الروضة"),
            ("reset", "نبدأ من الأول"), ("lang", "اللغة"), ("mode", "طريقة التصفح"),
            ("deletemydata", "امسح بياناتي")],
     "en": [("help", "How to use NaviGo"), ("status", "My requests"), ("cancel", "Cancel requests"),
+           ("rawdah", "Rawdah booking helper"), ("myrawdah", "Rawdah reminders"),
            ("reset", "Start over"), ("lang", "Language"), ("mode", "Browsing mode"),
            ("deletemydata", "Delete my data")],
 }  # fmt: skip
@@ -66,10 +70,13 @@ def build_coordinator(
     )
 
 
-def build_dispatcher(coordinator: BookingCoordinator, access: AccessStore) -> Dispatcher:
+def build_dispatcher(
+    coordinator: BookingCoordinator, access: AccessStore, rawdah: RawdahAssistant
+) -> Dispatcher:
     dp = Dispatcher()
     dp["coordinator"] = coordinator
     dp["access"] = access
+    dp["rawdah"] = rawdah
     # Before ANY handler: allowlist, per-user rate limit, input length (security part 2).
     guard = AccessMiddleware(access)
     dp.message.outer_middleware(guard)
@@ -125,7 +132,20 @@ async def run_bot(bot: Bot, username: str | None, stack: contextlib.AsyncExitSta
     else:
         log.warning("PERSISTENCE=memory: pending confirmations are lost on restart")
         coordinator = build_coordinator(bot)
-    background.append(asyncio.create_task(consume_events(events_redis, coordinator.handle_event)))
+
+    # Rawdah reminder assistant (never contacts Nusuk). Its store is Redis-shared with the worker,
+    # which fires due reminders onto navigo:events.
+    rem_redis = redis.Redis.from_url(settings.redis_url.get_secret_value(), decode_responses=True)
+    rawdah = RawdahAssistant(RedisReminderStore(rem_redis), coordinator.notifier)
+
+    async def dispatch_event(event: dict) -> None:
+        if event.get("type") == "reminder_due":
+            async with coordinator.user_lock(int(event.get("user_id") or 0)):
+                await rawdah.deliver(event)
+        else:
+            await coordinator.handle_event(event)
+
+    background.append(asyncio.create_task(consume_events(events_redis, dispatch_event)))
     log.info(
         "starting polling as @%s (env=%s, persistence=%s, monitor interval=%ss)",
         username,
@@ -139,7 +159,7 @@ async def run_bot(bot: Bot, username: str | None, stack: contextlib.AsyncExitSta
         )
         if not access.admins():
             log.warning("ADMIN_USER_IDS is empty: nobody can approve new users")
-        await build_dispatcher(coordinator, access).start_polling(bot)
+        await build_dispatcher(coordinator, access, rawdah).start_polling(bot)
     finally:
         for task in background:
             task.cancel()

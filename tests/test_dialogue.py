@@ -317,10 +317,11 @@ async def test_handler_keeps_message_order_and_shows_progress(monkeypatch):
     monkeypatch.setattr(handlers, "get_llm", lambda: None)
     monkeypatch.setattr(handlers, "PROGRESS_AFTER_SECONDS", 0.1)
     bot, coord = FakeBot(), FakeCoordinator()
+    rawdah = object()  # not a Rawdah message, so the assistant is never called
     await asyncio.wait_for(
         asyncio.gather(
-            handlers.on_text(FakeMsg("slow"), bot, coord),
-            handlers.on_text(FakeMsg("fast"), bot, coord),
+            handlers.on_text(FakeMsg("slow"), bot, coord, rawdah),
+            handlers.on_text(FakeMsg("fast"), bot, coord, rawdah),
         ),
         timeout=5,
     )

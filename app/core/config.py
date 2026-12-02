@@ -101,6 +101,15 @@ class Settings(BaseSettings):
     finished_request_ttl_days: int = 30
     audit_retention_days: int = 365
 
+    # Rawdah reminder assistant (never contacts Nusuk; only schedules Telegram messages).
+    # Times the user types ("٩ الصبح") are interpreted in this timezone.
+    reminder_timezone: str = "Africa/Cairo"
+    # Pre-visit lead times (hours before the confirmed permit), largest first.
+    reminder_previsit_offsets_hours: list[float] = [3.0, 1.0]
+    reminder_max_per_user: int = 20
+    reminder_horizon_days: int = 120  # reject reminders further out than this
+    reminder_scan_seconds: float = 30.0  # how often the worker checks for due reminders
+
     # Persistence (Phase 7). "postgres": graph checkpoints, booking ledger and audit log live in
     # Postgres and survive restarts. "memory": in-process only (tests, quick local runs).
     persistence: Literal["postgres", "memory"] = "postgres"

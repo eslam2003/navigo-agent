@@ -2,7 +2,8 @@
 
 Events: access_denied, access_approved, access_revoked, admin_denied, rate_limited,
 input_rejected, request_refused, login_ok, login_failed, booking_done, payment_confirmed,
-payment_declined, data_deleted.
+payment_declined, data_deleted, rawdah_reminder_set, rawdah_reminder_cancelled,
+rawdah_reminder_delivered, rawdah_personal_data_refused.
 
 Each event is a JSON line on the `navigo.audit` logger (covered by the redaction filter) and,
 when a sink is configured, also appended to a capped Redis list (`navigo:audit`, newest last) and

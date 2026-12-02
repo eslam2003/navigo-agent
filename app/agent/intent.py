@@ -187,13 +187,13 @@ def heuristic_parse(
         merged = previous.model_dump()
         merged.update(fields)
         merged["language"] = previous.language if not _AR.search(text) else "ar"
-        return _validate(merged)
+        return _validate(merged, today)
     if previous and action == "ask_availability":
         merged = previous.model_dump()
         merged.update(fields)
         merged["action"] = "ask_availability"
-        return _validate(merged)
-    return _validate({"action": action, **fields})
+        return _validate(merged, today)
+    return _validate({"action": action, **fields}, today)
 
 
 async def parse_intent(
