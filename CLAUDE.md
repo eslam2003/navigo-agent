@@ -1,8 +1,8 @@
-# CLAUDE.md — NaviGo Agent (public)
+# CLAUDE.md — NaviGo Agent
 
-Guidance for working in this repository. This is a sanitized version of the maintainer's private
-notes: machine-specific paths, incident references and operational secrets are intentionally
-omitted.
+Guidance for working in this repository. Machine-specific paths, incident history and operational
+secrets are intentionally kept out of this file; the maintainer holds those in a local, untracked
+`CLAUDE.local.md`.
 
 > **Scope:** NaviGo is a portfolio project. It targets only its bundled `mock_site`. No real
 > third-party site is integrated.

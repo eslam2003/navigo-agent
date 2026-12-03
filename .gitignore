@@ -19,5 +19,7 @@ celerybeat-schedule*
 .run/
 .tools/
 
-# Private internal notes (machine paths, incident numbers). Public version: CLAUDE.public.md
-CLAUDE.md
+# Private local notes (machine paths, incident history, operational detail).
+# CLAUDE.local.md is auto-loaded by Claude Code on top of the committed CLAUDE.md; never committed.
+CLAUDE.local.md
+SECURITY.private.md
