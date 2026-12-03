@@ -1,7 +1,13 @@
 {
+  "_comment": "Fingerprints (SHA-256 prefix, see app.core.startup) of secrets known to be leaked. Kept even after rotation so production fails closed if a leaked value is ever reconfigured. No secret values here.",
   "incidents": [
     {
       "date": "2026-11-28",
+      "status": "closed",
+      "closed_on": "2026-12-03",
+      "telegram_bot_token_status": "rotated and verified: new token works, old revoked, absent from the OS environment",
+      "gemini_api_key_status": "rotated and verified: new key in .env, stale leaked value removed from the user environment, running containers confirmed on the new key",
+      "note": "Fingerprints retained permanently so production fails closed if a leaked value is ever reconfigured.",
       "fingerprints": {
         "telegram_bot_token": [
           "fd10ff96702224de"
