@@ -74,7 +74,7 @@ def test_redact_sensitive_values(raw, secret):
         "HTTP status code 200 for request 008bc8a3",
         "monitor scan: {'checked': 1, 'slot_found': 0}",
         "starting polling (env=local, monitor interval=30s) on port 8001",
-        "booking_done ref=MB-74CC19 user=2073553799",
+        "booking_done ref=MB-74CC19 user=123456789",
     ],
 )
 def test_redaction_keeps_ordinary_log_lines(plain):

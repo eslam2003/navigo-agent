@@ -60,6 +60,9 @@ class Settings(BaseSettings):
         return [self.encryption_key.get_secret_value()] if self.encryption_key else []
 
     storage_states_dir: str = "storage_states"
+    # Session files are named by a hash of the user id, so no personal id ever appears in a path.
+    # Override with a stable random value (SESSION_ID_SALT) to make the hash non-reversible.
+    session_id_salt: str = "navigo-session"
 
     # Environment: "local" unlocks the mock-site admin API and short monitoring intervals.
     app_env: Literal["local", "production"] = "production"

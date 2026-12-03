@@ -24,8 +24,18 @@ explains the official steps, links the app, and schedules Telegram reminders.
 Reminders are Fernet-encrypted in Redis and fired by the Celery worker (the `scan_reminders`
 beat task) through the same event pipeline as monitoring. Config: `REMINDER_TIMEZONE`,
 `REMINDER_PREVISIT_OFFSETS_HOURS`, `REMINDER_MAX_PER_USER`, `REMINDER_HORIZON_DAYS`,
-`REMINDER_SCAN_SECONDS` (see `.env.example`). Investigation of why Nusuk itself is not automated
-is in [docs/nusuk-investigation.md](docs/nusuk-investigation.md).
+`REMINDER_SCAN_SECONDS` (see `.env.example`).
+
+### Why a reminder helper and not Nusuk automation
+
+Automating Nusuk directly was investigated and deliberately **not** built. A controlled,
+low-volume investigation ([docs/nusuk-investigation.md](docs/nusuk-investigation.md), reproducible
+with [scripts/nusuk_probe.py](scripts/nusuk_probe.py)) showed that Nusuk's platform refuses every
+automated browser (HTTP 406, code `01070019`) while the same machine succeeds without automation —
+a deliberate anti-automation control, not a configuration bug. The project's own rules forbid
+evading bot protection, so the conclusion was: **automation is not possible within the rules.**
+The reminder assistant is the supported alternative — it helps the user book manually and never
+contacts Nusuk.
 
 ## Requirements
 
