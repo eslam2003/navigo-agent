@@ -1,6 +1,6 @@
 """One-time migration: encrypt legacy plaintext request values in Redis and apply TTLs.
 
-    uv run python scripts/encrypt_redis.py
+    uv run python scripts/archive/encrypt_redis.py
 
 Safe to re-run (already encrypted values are re-sealed with the current key). Prints counts only.
 """

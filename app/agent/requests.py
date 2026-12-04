@@ -216,7 +216,7 @@ class RedisRequestStore(RequestStore):
     Values are Fernet-encrypted (key ring, app.core.crypto): requests hold personal data
     (full name, chat id, booking reference) and Redis snapshots to disk. Finished requests
     expire after FINISHED_REQUEST_TTL_DAYS; active ones never expire. Legacy plaintext values are
-    still readable and are encrypted on their next write (or by scripts/encrypt_redis.py).
+    still readable and are encrypted on their next write (or by scripts/archive/encrypt_redis.py).
     """
 
     def __init__(self, redis_client, prefix: str = "navigo:", finished_ttl: int | None = None):

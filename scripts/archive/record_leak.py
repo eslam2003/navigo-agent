@@ -1,6 +1,6 @@
 """Record the CURRENTLY configured secrets as leaked (fingerprints only).
 
-    uv run python scripts/record_leak.py 2026-11-28 telegram_bot_token gemini_api_key
+    uv run python scripts/archive/record_leak.py 2026-11-28 telegram_bot_token gemini_api_key
 
 Reads the values from .env via get_settings(), stores only fingerprints (see app.core.startup)
 in security/leaked_fingerprints.json, and prints nothing derived from them. After that, any

@@ -1,8 +1,8 @@
 """Rename legacy session files `{user_id}__{site}.enc` to the hashed scheme `{token}__{site}.enc`,
 so no raw user id remains in any file name. Encrypted CONTENTS are untouched.
 
-    uv run python scripts/anonymize_sessions.py          # dry run (prints what would change)
-    uv run python scripts/anonymize_sessions.py --apply  # perform the renames
+    uv run python scripts/archive/anonymize_sessions.py          # dry run (prints what would change)
+    uv run python scripts/archive/anonymize_sessions.py --apply  # perform the renames
 
 A name is treated as legacy only if its id part is not already a 24-hex token. Idempotent.
 """
