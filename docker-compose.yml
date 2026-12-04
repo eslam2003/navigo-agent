@@ -169,6 +169,9 @@ services:
     command: ["python", "-m", "app.bot.main"]
     environment:
       <<: *app-env
+      # Flight search (Duffel TEST mode). Only the bot uses it; worker/beat don't.
+      # Read from .env, optional (empty if unset); a non-"duffel_test_" token is rejected by code.
+      DUFFEL_TEST_TOKEN: ${DUFFEL_TEST_TOKEN:-}
     volumes:
       - sessions:/app/storage_states
     depends_on:
