@@ -18,7 +18,8 @@ T = {
             "مش هحجز ولا هدفع أي حاجة غير لما تدوس «تأكيد» بنفسك.\n"
             "🕌 وللروضة الشريفة: اكتب /rawdah — بساعدك تحجز بنفسك من تطبيق نسك وأفكّرك بالميعاد "
             "(مش بحجز نسك).\n"
-            "الأوامر: /help /status /cancel /rawdah /myrawdah /reset /lang\n\n"
+            "✈️ وللطيران (تجريبي): اكتب /flight وأدوّرلك على رحلات.\n"
+            "الأوامر: /help /status /flight /cancel /rawdah /myrawdah /reset /lang\n\n"
             "الخدمات المتاحة:\n{services}"
         ),
         "delete_confirm": (
@@ -211,6 +212,45 @@ T = {
         ),
         "rawdah_due_once": "🔔 افتكر تحجز تصريح الروضة الشريفة من تطبيق نسك 🕌",
         "rawdah_due_previsit": "🔔 فاضل {lead} على ميعاد زيارتك للروضة الشريفة 🕌 جهّز نفسك.",
+        "flight_pick_origin": "من فين؟ 🛫 اختار المطار أو اكتبه:",
+        "flight_pick_destination": "لفين؟ 🛬 اختار المطار أو اكتبه:",
+        "flight_pick_date": "إمتى؟ 📅",
+        "flight_pick_pax": "كام راكب؟ 👤",
+        "flight_type_origin": "اكتب مدينة أو مطار القيام (مثلاً «القاهرة» أو CAI):",
+        "flight_type_destination": "اكتب مدينة أو مطار الوصول (مثلاً «جدة» أو JED):",
+        "flight_type_date": "اكتب التاريخ (مثلاً «بكرة» أو 2026-12-15):",
+        "flight_unknown_place": (
+            "معرفتش المكان ده. اكتب كود IATA (زي CAI) أو اسم مدينة معروفة، أو اختار من القايمة."
+        ),
+        "flight_unknown_date": "معرفتش التاريخ. اكتب زي «بكرة» أو 2026-12-15.",
+        "flight_date_past": "التاريخ ده عدّى. اكتب تاريخ قادم.",
+        "flight_searching": "بدوّر على رحلات {origin} ← {dest} يوم {date}… ⏳",
+        "flight_no_token": (
+            "🔧 بحث الطيران لسه مش مفعّل (مفيش توكن Duffel تجريبي متظبّط). كلّم المالك."
+        ),
+        "flight_no_offers": (
+            "ملقيتش رحلات {origin} ← {dest} يوم {date}. جرّب تاريخ تاني أو مطار تاني."
+        ),
+        "flight_error": "حصل خطأ وأنا بدوّر على الرحلات. جرّب كمان شوية.",
+        "flight_results_head": "لقيت رحلات {origin} ← {dest} يوم {date} لـ {pax} (test mode):",
+        "flight_offer": (
+            "{n}. ✈️ {airline}\n   {dep_date} {dep_time} ← {arr_time}  ({info})\n   💰 {price} {cur}"
+        ),
+        "flight_stops_direct": "مباشر",
+        "flight_stops_n": "{n} ترانزيت",
+        "flight_dur_hm": "{h}س {m}د",
+        "flight_pax_one": "راكب واحد",
+        "flight_pax_many": "{n} ركاب",
+        "flight_note_test": (
+            "ℹ️ أسعار ومواعيد تجريبية من طيران Duffel التجريبي (ZZ)، مش حقيقية — ولسه مفيش حجز."
+        ),
+        "flight_cancelled": "تمام، لغيت البحث. ✋",
+        "btn_flight_type": "✏️ اكتب",
+        "btn_flight_today": "النهارده",
+        "btn_flight_tomorrow": "بكرة",
+        "btn_flight_after": "بعد بكرة",
+        "btn_flight_week": "الأسبوع الجاي",
+        "btn_flight_cancel": "✖️ إلغاء",
     },
     "en": {
         "help": (
@@ -221,7 +261,8 @@ T = {
             "I never book or pay without you pressing Confirm.\n"
             "🕌 For Al-Rawdah: send /rawdah — I help you book it yourself in the Nusuk app and "
             "remind you (I don't book Nusuk).\n"
-            "Commands: /help /status /cancel /rawdah /myrawdah /reset /lang\n\n"
+            "✈️ Flights (test): send /flight and I'll search flights for you.\n"
+            "Commands: /help /status /flight /cancel /rawdah /myrawdah /reset /lang\n\n"
             "Available services:\n{services}"
         ),
         "delete_confirm": (
@@ -425,6 +466,48 @@ T = {
         ),
         "rawdah_due_once": "🔔 Reminder: book your Rawdah permit in the Nusuk app 🕌",
         "rawdah_due_previsit": "🔔 {lead} until your Rawdah visit 🕌 Get ready.",
+        "flight_pick_origin": "From where? 🛫 Pick an airport or type it:",
+        "flight_pick_destination": "To where? 🛬 Pick an airport or type it:",
+        "flight_pick_date": "When? 📅",
+        "flight_pick_pax": "How many passengers? 👤",
+        "flight_type_origin": 'Type the departure city or airport (e.g. "Cairo" or CAI):',
+        "flight_type_destination": 'Type the arrival city or airport (e.g. "Jeddah" or JED):',
+        "flight_type_date": 'Type the date (e.g. "tomorrow" or 2026-12-15):',
+        "flight_unknown_place": (
+            "I didn't recognize that place. Type an IATA code (like CAI), a known city, or "
+            "pick from the list."
+        ),
+        "flight_unknown_date": 'I didn\'t recognize that date. Try "tomorrow" or 2026-12-15.',
+        "flight_date_past": "That date is in the past. Type a future date.",
+        "flight_searching": "Searching flights {origin} → {dest} on {date}… ⏳",
+        "flight_no_token": (
+            "🔧 Flight search isn't enabled yet (no Duffel test token configured). "
+            "Contact the owner."
+        ),
+        "flight_no_offers": (
+            "No flights found for {origin} → {dest} on {date}. Try another date or airport."
+        ),
+        "flight_error": "Something went wrong while searching flights. Try again shortly.",
+        "flight_results_head": "Flights {origin} → {dest} on {date} for {pax} (test mode):",
+        "flight_offer": (
+            "{n}. ✈️ {airline}\n   {dep_date} {dep_time} → {arr_time}  ({info})\n   💰 {price} {cur}"
+        ),
+        "flight_stops_direct": "direct",
+        "flight_stops_n": "{n} stop(s)",
+        "flight_dur_hm": "{h}h {m}m",
+        "flight_pax_one": "1 passenger",
+        "flight_pax_many": "{n} passengers",
+        "flight_note_test": (
+            "ℹ️ These are test prices/times from Duffel's test airline (ZZ), not real — and "
+            "no booking yet."
+        ),
+        "flight_cancelled": "OK, search cancelled. ✋",
+        "btn_flight_type": "✏️ Type",
+        "btn_flight_today": "Today",
+        "btn_flight_tomorrow": "Tomorrow",
+        "btn_flight_after": "Day after",
+        "btn_flight_week": "Next week",
+        "btn_flight_cancel": "✖️ Cancel",
     },
 }
 

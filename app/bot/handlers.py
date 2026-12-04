@@ -19,6 +19,7 @@ from app.agent.prefs import resolve_language
 from app.bot.access import AccessStore, clean_text
 from app.bot.booking import BookingCoordinator
 from app.bot.dialogue import respond
+from app.bot.flight import FlightAssistant, is_flight
 from app.bot.rawdah import RawdahAssistant, has_personal_data, is_rawdah, parse_cancel
 from app.bot.texts import services_list, t
 from app.core.audit import audit
@@ -128,6 +129,33 @@ async def on_rawdah_cancel(
     if rid is not None:
         async with coordinator.user_lock(uid):
             await rawdah.cancel(uid, chat_id, lang, rid)
+
+
+@router.message(Command("flight"))
+async def cmd_flight(
+    message: Message, coordinator: BookingCoordinator, flight: FlightAssistant
+) -> None:
+    uid, chat_id = message.from_user.id, message.chat.id
+    arg = (message.text or "").split(maxsplit=1)[1:]
+    async with coordinator.user_lock(uid):
+        lang = user_lang(message, coordinator, arg[0] if arg else None)
+        await flight.start(uid, chat_id, lang, clean_text(arg[0]) if arg else "")
+
+
+@router.callback_query(F.data.startswith("fl:"))
+async def on_flight_button(
+    cb: CallbackQuery, bot: Bot, coordinator: BookingCoordinator, flight: FlightAssistant
+) -> None:
+    uid, lang = cb.from_user.id, user_lang(cb, coordinator)
+    chat_id = cb.message.chat.id if cb.message else uid
+    await cb.answer()
+    if cb.message:  # remove the pressed keyboard so a step can't be answered twice
+        with contextlib.suppress(Exception):
+            await bot.edit_message_reply_markup(
+                chat_id=chat_id, message_id=cb.message.message_id, reply_markup=None
+            )
+    async with coordinator.user_lock(uid):
+        await flight.handle_callback(uid, chat_id, lang, cb.data)
 
 
 @router.message(Command("lang"))
@@ -257,13 +285,18 @@ async def cmd_delete_my_data(message: Message, coordinator: BookingCoordinator) 
 
 @router.callback_query(F.data.in_({"del:yes", "del:no"}))
 async def on_delete_button(
-    cb: CallbackQuery, bot: Bot, coordinator: BookingCoordinator, rawdah: RawdahAssistant
+    cb: CallbackQuery,
+    bot: Bot,
+    coordinator: BookingCoordinator,
+    rawdah: RawdahAssistant,
+    flight: FlightAssistant,
 ) -> None:
     uid, lang = cb.from_user.id, user_lang(cb, coordinator)
     if cb.data == "del:yes":
         async with coordinator.user_lock(uid):
             counts = await coordinator.delete_user_data(uid)
             await rawdah.delete_user(uid)  # also wipe Rawdah reminders
+            await flight.delete_user(uid)  # drop any in-progress flight search
         text = t(lang, "delete_done", **counts)  # lang captured before prefs were deleted
     else:
         text = t(lang, "delete_kept")
@@ -342,7 +375,11 @@ async def on_approve_button(cb: CallbackQuery, bot: Bot, access: AccessStore) ->
 
 @router.message(F.text & ~F.text.startswith("/"))
 async def on_text(
-    message: Message, bot: Bot, coordinator: BookingCoordinator, rawdah: RawdahAssistant
+    message: Message,
+    bot: Bot,
+    coordinator: BookingCoordinator,
+    rawdah: RawdahAssistant,
+    flight: FlightAssistant,
 ) -> None:
     uid, chat_id = message.from_user.id, message.chat.id
     # One lock per user: replies stay in the same order as the user's messages.
@@ -361,6 +398,12 @@ async def on_text(
         # message before it can reach the booking flow / the LLM.
         if has_personal_data(text) or is_rawdah(text):
             await rawdah.handle_text(uid, chat_id, lang, text)
+            return
+
+        # Flight search (Duffel TEST mode, search + display only). Owns the message when a flight
+        # search is in progress, or when the text clearly asks about flights.
+        if flight.is_active(uid) or is_flight(text):
+            await flight.handle_text(uid, chat_id, lang, text)
             return
         manual = coordinator.prefs.get(uid).lang_source == "manual"
         ctx = coordinator.conversations.get(uid)

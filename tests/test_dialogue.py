@@ -318,10 +318,16 @@ async def test_handler_keeps_message_order_and_shows_progress(monkeypatch):
     monkeypatch.setattr(handlers, "PROGRESS_AFTER_SECONDS", 0.1)
     bot, coord = FakeBot(), FakeCoordinator()
     rawdah = object()  # not a Rawdah message, so the assistant is never called
+
+    class _NoFlight:
+        def is_active(self, uid):  # not a flight message, so the assistant is never called
+            return False
+
+    flight = _NoFlight()
     await asyncio.wait_for(
         asyncio.gather(
-            handlers.on_text(FakeMsg("slow"), bot, coord, rawdah),
-            handlers.on_text(FakeMsg("fast"), bot, coord, rawdah),
+            handlers.on_text(FakeMsg("slow"), bot, coord, rawdah, flight),
+            handlers.on_text(FakeMsg("fast"), bot, coord, rawdah, flight),
         ),
         timeout=5,
     )

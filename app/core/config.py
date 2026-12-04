@@ -142,6 +142,15 @@ class Settings(BaseSettings):
     browser_use_task_max_steps: int = 6  # per single task (login / list slots / book)
     browser_use_task_timeout_seconds: float = 180.0
 
+    # Duffel flights (Stage 3: SEARCH + DISPLAY only; no booking yet — see
+    # docs/duffel-integration-plan.md). TEST MODE ONLY: the token MUST start with "duffel_test_".
+    # Live mode is deliberately not wired; a live token is rejected by the adapter. Never log it.
+    duffel_test_token: SecretStr | None = None
+    duffel_base_url: str = "https://api.duffel.com"
+    duffel_version: str = "v2"
+    duffel_timeout_seconds: float = 30.0
+    duffel_max_offers_shown: int = 5
+
 
 @lru_cache
 def get_settings() -> Settings:

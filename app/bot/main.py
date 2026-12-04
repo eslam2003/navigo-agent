@@ -24,6 +24,7 @@ from app.agent.requests import BookingLedger, Ledger, RedisRequestStore
 from app.agent.runner import BookingRunner
 from app.bot.access import AccessMiddleware, AccessStore, RedisAccessStore
 from app.bot.booking import BookingCoordinator
+from app.bot.flight import FlightAssistant
 from app.bot.handlers import router
 from app.bot.notifier import TelegramNotifier
 from app.bot.rawdah import RawdahAssistant
@@ -36,11 +37,13 @@ from app.workers.events import consume_events
 log = logging.getLogger(__name__)
 
 COMMANDS = {
-    "ar": [("help", "إزاي تستخدم NaviGo"), ("status", "طلباتي"), ("cancel", "إلغاء الطلبات"),
+    "ar": [("help", "إزاي تستخدم NaviGo"), ("status", "طلباتي"), ("flight", "ابحث عن رحلات طيران"),
+           ("cancel", "إلغاء الطلبات"),
            ("rawdah", "مساعد حجز الروضة"), ("myrawdah", "تذكيرات الروضة"),
            ("reset", "نبدأ من الأول"), ("lang", "اللغة"), ("mode", "طريقة التصفح"),
            ("deletemydata", "امسح بياناتي")],
-    "en": [("help", "How to use NaviGo"), ("status", "My requests"), ("cancel", "Cancel requests"),
+    "en": [("help", "How to use NaviGo"), ("status", "My requests"), ("flight", "Search flights"),
+           ("cancel", "Cancel requests"),
            ("rawdah", "Rawdah booking helper"), ("myrawdah", "Rawdah reminders"),
            ("reset", "Start over"), ("lang", "Language"), ("mode", "Browsing mode"),
            ("deletemydata", "Delete my data")],
@@ -71,12 +74,16 @@ def build_coordinator(
 
 
 def build_dispatcher(
-    coordinator: BookingCoordinator, access: AccessStore, rawdah: RawdahAssistant
+    coordinator: BookingCoordinator,
+    access: AccessStore,
+    rawdah: RawdahAssistant,
+    flight: FlightAssistant,
 ) -> Dispatcher:
     dp = Dispatcher()
     dp["coordinator"] = coordinator
     dp["access"] = access
     dp["rawdah"] = rawdah
+    dp["flight"] = flight
     # Before ANY handler: allowlist, per-user rate limit, input length (security part 2).
     guard = AccessMiddleware(access)
     dp.message.outer_middleware(guard)
@@ -137,6 +144,8 @@ async def run_bot(bot: Bot, username: str | None, stack: contextlib.AsyncExitSta
     # which fires due reminders onto navigo:events.
     rem_redis = redis.Redis.from_url(settings.redis_url.get_secret_value(), decode_responses=True)
     rawdah = RawdahAssistant(RedisReminderStore(rem_redis), coordinator.notifier)
+    # Flight search (Duffel TEST mode, search + display only; no booking).
+    flight = FlightAssistant(coordinator.notifier)
 
     async def dispatch_event(event: dict) -> None:
         if event.get("type") == "reminder_due":
@@ -159,7 +168,7 @@ async def run_bot(bot: Bot, username: str | None, stack: contextlib.AsyncExitSta
         )
         if not access.admins():
             log.warning("ADMIN_USER_IDS is empty: nobody can approve new users")
-        await build_dispatcher(coordinator, access, rawdah).start_polling(bot)
+        await build_dispatcher(coordinator, access, rawdah, flight).start_polling(bot)
     finally:
         for task in background:
             task.cancel()
