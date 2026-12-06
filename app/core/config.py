@@ -155,6 +155,19 @@ class Settings(BaseSettings):
     # and even then a live order still needs a second explicit "real money" confirmation in code.
     duffel_live_enabled: bool = False
 
+    # Restaurant discovery via OpenStreetMap (Overpass + Nominatim). DISCOVERY ONLY: never books.
+    # Both endpoints are KEYLESS (no API key, no billing, no credit card). Nominatim REQUIRES a
+    # descriptive User-Agent (names the app only, no personal data). OSM has no ratings/price.
+    osm_overpass_url: str = "https://overpass-api.de/api/interpreter"
+    osm_nominatim_url: str = "https://nominatim.openstreetmap.org"
+    osm_user_agent: str = "NaviGo-Bot/1.0 (portfolio project; restaurant discovery)"
+    osm_language: str = "ar"
+    osm_max_results: int = 8
+    # The free public Overpass endpoint is correct but its latency varies a lot with load. We cap
+    # the wait at a sensible bound; on timeout/429 the bot shows a "server is busy" message rather
+    # than hanging. Point OSM_OVERPASS_URL at a self-hosted/regional instance for fast results.
+    osm_timeout_seconds: float = 35.0
+
 
 @lru_cache
 def get_settings() -> Settings:

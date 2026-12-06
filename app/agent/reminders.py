@@ -35,6 +35,7 @@ class Reminder:
     fire_at: float  # epoch seconds of the next message
     lang: str = "ar"
     note: str = ""
+    topic: str = "rawdah"  # feature that owns it ("rawdah" | "restaurant"): routes delivery/listing
     permit_at: float | None = None  # previsit: the confirmed permit time (epoch)
     offsets_hours: list[float] = field(default_factory=list)  # previsit: remaining lead times
     status: str = ACTIVE
@@ -97,14 +98,22 @@ class ReminderStore:
         self._write(r)
         return r
 
-    def list_active(self, user_id: int) -> list[Reminder]:
+    def list_active(self, user_id: int, topic: str | None = None) -> list[Reminder]:
         return sorted(
-            (r for r in self.all() if r.user_id == user_id and r.active),
+            (
+                r
+                for r in self.all()
+                if r.user_id == user_id and r.active and (topic is None or r.topic == topic)
+            ),
             key=lambda r: r.fire_at,
         )
 
-    def count_active(self, user_id: int) -> int:
-        return sum(1 for r in self.all() if r.user_id == user_id and r.active)
+    def count_active(self, user_id: int, topic: str | None = None) -> int:
+        return sum(
+            1
+            for r in self.all()
+            if r.user_id == user_id and r.active and (topic is None or r.topic == topic)
+        )
 
     def cancel(self, user_id: int, rid: str) -> Reminder | None:
         with self._lock(rid):

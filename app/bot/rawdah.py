@@ -125,7 +125,7 @@ class RawdahAssistant:
         if epoch > now + self.horizon_days * 86400:
             await self.notifier.send(chat_id, t(lang, "rawdah_too_far", days=self.horizon_days))
             return True
-        if self.store.count_active(user_id) >= self.max_per_user:
+        if self.store.count_active(user_id, topic="rawdah") >= self.max_per_user:
             await self.notifier.send(chat_id, t(lang, "rawdah_limit", n=self.max_per_user))
             return True
         if kind == "once":
@@ -138,7 +138,7 @@ class RawdahAssistant:
         await self.notifier.send(chat_id, t(lang, "rawdah_info"))
 
     async def list_reminders(self, user_id: int, chat_id: int, lang: str) -> None:
-        active = self.store.list_active(user_id)
+        active = self.store.list_active(user_id, topic="rawdah")
         if not active:
             await self.notifier.send(chat_id, t(lang, "rawdah_list_empty"))
             return

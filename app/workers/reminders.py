@@ -42,6 +42,7 @@ class ReminderService:
                     "chat_id": r.chat_id,
                     "lang": r.lang,
                     "kind": r.kind,
+                    "topic": r.topic,
                     "note": r.note,
                     "lead_hours": fired.lead_hours,
                     "permit_at": r.permit_at,

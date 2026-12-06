@@ -19,7 +19,8 @@ T = {
             "🕌 وللروضة الشريفة: اكتب /rawdah — بساعدك تحجز بنفسك من تطبيق نسك وأفكّرك بالميعاد "
             "(مش بحجز نسك).\n"
             "✈️ وللطيران (تجريبي): اكتب /flight وأدوّرلك على رحلات.\n"
-            "الأوامر: /help /status /flight /cancel /rawdah /myrawdah /reset /lang\n\n"
+            "🍽️ وللمطاعم: اكتب /restaurants وأدوّرلك وأفكّرك تحجز (مش بحجز).\n"
+            "الأوامر: /help /status /flight /restaurants /cancel /rawdah /myrawdah /reset /lang\n\n"
             "الخدمات المتاحة:\n{services}"
         ),
         "delete_confirm": (
@@ -288,6 +289,41 @@ T = {
         "btn_flight_after": "بعد بكرة",
         "btn_flight_week": "الأسبوع الجاي",
         "btn_flight_cancel": "✖️ إلغاء",
+        # --- Restaurant discovery (Google Places; discovery only, never books) ---
+        "rest_word": "مطاعم",
+        "rest_prompt": (
+            "دوّرلك على مطاعم 🍽️ اكتب بتدوّر على إيه وفين، مثلاً:\n"
+            "• «مطاعم إيطالي في دبي»\n"
+            "• «مطاعم سي فود قريبة مني»\n"
+            "• «مطاعم في القاهرة»"
+        ),
+        "rest_need_location": (
+            "تمام 📍 ابعتلي موقعك (📎 → Location) أو اكتب اسم المدينة اللي عايز تدوّر فيها."
+        ),
+        "rest_searching": "⏳ بدوّر على مطاعم… ممكن تاخد شوية",
+        "rest_geocode_fail": "ملقيتش المكان ده على الخريطة 🗺️ اكتب اسم مدينة أوضح، أو ابعت موقعك.",
+        "rest_busy": "السيرفر المجاني زحمة دلوقتي، جرّب تاني كمان شوية ⏳",
+        "rest_no_results": "ملقيتش مطاعم بالمواصفات دي. جرّب مدينة تانية أو نوع أكل تاني.",
+        "rest_error": "حصل خطأ وأنا بدوّر على المطاعم. جرّب كمان شوية.",
+        "rest_results_head": "لقيتلك المطاعم دي 🍽️:",
+        "rest_attribution": (
+            "ℹ️ البيانات من OpenStreetMap — أنا بدوّر بس، الحجز بتعمله بنفسك. "
+            "(التقييمات مش متوفرة في المصدر ده.)"
+        ),
+        "btn_rest_remind": "🔔 فكّرني أحجز {n}",
+        "rest_expired": "القايمة دي خلص وقتها ⏳ دوّر من تاني بـ /restaurants.",
+        "rest_rem_limit": "عندك {n} تذكيرات وده الحد الأقصى. امسح واحد الأول بـ /myrawdah.",
+        "rest_rem_when": (
+            "تمام 🔔 تحب أفكّرك امتى تحجز ترابيزة في «{name}»؟\n"
+            "اكتب الوقت، مثلاً «بكرة الساعة ٨ بالليل» أو «النهارده ٦ العصر»."
+        ),
+        "rest_rem_needs_time": (
+            "قولّي الوقت بالظبط كده: «بكرة الساعة ٨ بالليل»، أو «النهارده ٦»، أو «بعد ساعتين»."
+        ),
+        "rest_rem_past": "الوقت ده عدّى خلاص ⏳ اديني وقت في المستقبل.",
+        "rest_rem_too_far": "الوقت ده بعيد أوي (أقصى {days} يوم). قرّبه شوية.",
+        "rest_rem_set": "⏰ تمام، هفكّرك تحجز في «{name}» {when}. شوف تذكيراتك بـ /myrawdah.",
+        "rest_rem_due": "🔔 افتكر تحجز ترابيزة 🍽️\n{note}",
     },
     "en": {
         "help": (
@@ -299,7 +335,10 @@ T = {
             "🕌 For Al-Rawdah: send /rawdah — I help you book it yourself in the Nusuk app and "
             "remind you (I don't book Nusuk).\n"
             "✈️ Flights (test): send /flight and I'll search flights for you.\n"
-            "Commands: /help /status /flight /cancel /rawdah /myrawdah /reset /lang\n\n"
+            "🍽️ Restaurants: send /restaurants to find places and remind you to book (I don't "
+            "book).\n"
+            "Commands: /help /status /flight /restaurants /cancel /rawdah /myrawdah /reset "
+            "/lang\n\n"
             "Available services:\n{services}"
         ),
         "delete_confirm": (
@@ -585,6 +624,42 @@ T = {
         "btn_flight_after": "Day after",
         "btn_flight_week": "Next week",
         "btn_flight_cancel": "✖️ Cancel",
+        # --- Restaurant discovery (OpenStreetMap; discovery only, never books) ---
+        "rest_word": "restaurants",
+        "rest_prompt": (
+            "Let's find restaurants 🍽️ Tell me what and where, e.g.:\n"
+            '• "Italian restaurants in Dubai"\n'
+            '• "seafood restaurants near me"\n'
+            '• "restaurants in Cairo"'
+        ),
+        "rest_need_location": (
+            "OK 📍 Share your location (📎 → Location) or type the city you want to search in."
+        ),
+        "rest_searching": "⏳ Searching restaurants… this may take a moment",
+        "rest_geocode_fail": "I couldn't find that place on the map 🗺️ Try a clearer city name, "
+        "or share your location.",
+        "rest_busy": "The free server is busy right now — please try again in a bit ⏳",
+        "rest_no_results": "No restaurants matched that. Try another city or cuisine.",
+        "rest_error": "Something went wrong searching restaurants. Try again shortly.",
+        "rest_results_head": "Here are some restaurants 🍽️:",
+        "rest_attribution": (
+            "ℹ️ Data from OpenStreetMap — I only search; you book yourself. "
+            "(Ratings aren't available from this source.)"
+        ),
+        "btn_rest_remind": "🔔 Remind me to book {n}",
+        "rest_expired": "That list has expired ⏳ Search again with /restaurants.",
+        "rest_rem_limit": "You have {n} reminders, the maximum. Delete one first with /myrawdah.",
+        "rest_rem_when": (
+            'OK 🔔 When should I remind you to book a table at "{name}"?\n'
+            'Type a time, e.g. "tomorrow 8pm" or "today 6pm".'
+        ),
+        "rest_rem_needs_time": (
+            'Tell me the exact time, like "tomorrow 8pm", "today 6pm", or "in 2 hours".'
+        ),
+        "rest_rem_past": "That time has already passed ⏳ Give me a time in the future.",
+        "rest_rem_too_far": "That's too far ahead (max {days} days). Pick something sooner.",
+        "rest_rem_set": '⏰ OK, I\'ll remind you to book "{name}" {when}. See /myrawdah.',
+        "rest_rem_due": "🔔 Reminder: book a table 🍽️\n{note}",
     },
 }
 

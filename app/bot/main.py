@@ -17,6 +17,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from app.adapters.registry import AdapterRegistry
 from app.adapters.session_store import SessionStore
 from app.agent.conversation import ConversationStore
+from app.agent.features import FEATURES
 from app.agent.graph import GraphDeps
 from app.agent.prefs import RedisPrefsStore
 from app.agent.reminders import RedisReminderStore
@@ -28,6 +29,7 @@ from app.bot.flight import FlightAssistant
 from app.bot.handlers import router
 from app.bot.notifier import TelegramNotifier
 from app.bot.rawdah import RawdahAssistant
+from app.bot.restaurants import RestaurantAssistant
 from app.core import audit as audit_log
 from app.core.config import get_settings
 from app.core.logging import setup_logging
@@ -36,18 +38,32 @@ from app.workers.events import consume_events
 
 log = logging.getLogger(__name__)
 
-COMMANDS = {
-    "ar": [("help", "إزاي تستخدم NaviGo"), ("status", "طلباتي"), ("flight", "ابحث عن رحلات طيران"),
-           ("cancel", "إلغاء الطلبات"),
-           ("rawdah", "مساعد حجز الروضة"), ("myrawdah", "تذكيرات الروضة"),
-           ("reset", "نبدأ من الأول"), ("lang", "اللغة"), ("mode", "طريقة التصفح"),
-           ("deletemydata", "امسح بياناتي")],
-    "en": [("help", "How to use NaviGo"), ("status", "My requests"), ("flight", "Search flights"),
-           ("cancel", "Cancel requests"),
-           ("rawdah", "Rawdah booking helper"), ("myrawdah", "Rawdah reminders"),
-           ("reset", "Start over"), ("lang", "Language"), ("mode", "Browsing mode"),
-           ("deletemydata", "Delete my data")],
+# Utility commands (not features). The FEATURE commands (flight/restaurants/rawdah) come from the
+# data-driven registry in app/agent/features.py, so adding a capability doesn't edit this list.
+_UTILITY = {
+    "ar": {"help": "إزاي تستخدم NaviGo", "status": "طلباتي", "cancel": "إلغاء الطلبات",
+           "myrawdah": "تذكيرات الروضة", "reset": "نبدأ من الأول", "lang": "اللغة",
+           "mode": "طريقة التصفح", "deletemydata": "امسح بياناتي"},
+    "en": {"help": "How to use NaviGo", "status": "My requests", "cancel": "Cancel requests",
+           "myrawdah": "Rawdah reminders", "reset": "Start over", "lang": "Language",
+           "mode": "Browsing mode", "deletemydata": "Delete my data"},
 }  # fmt: skip
+
+
+def build_commands(lang: str) -> list[tuple[str, str]]:
+    u = _UTILITY.get(lang, _UTILITY["en"])
+    feature_cmds = [(f.command, f.desc(lang)) for f in FEATURES if f.command]
+    return [
+        ("help", u["help"]),
+        ("status", u["status"]),
+        *feature_cmds,  # flight, restaurants, rawdah — from the feature registry
+        ("cancel", u["cancel"]),
+        ("myrawdah", u["myrawdah"]),
+        ("reset", u["reset"]),
+        ("lang", u["lang"]),
+        ("mode", u["mode"]),
+        ("deletemydata", u["deletemydata"]),
+    ]
 
 
 def build_coordinator(
@@ -78,12 +94,14 @@ def build_dispatcher(
     access: AccessStore,
     rawdah: RawdahAssistant,
     flight: FlightAssistant,
+    restaurants: RestaurantAssistant,
 ) -> Dispatcher:
     dp = Dispatcher()
     dp["coordinator"] = coordinator
     dp["access"] = access
     dp["rawdah"] = rawdah
     dp["flight"] = flight
+    dp["restaurants"] = restaurants
     # Before ANY handler: allowlist, per-user rate limit, input length (security part 2).
     guard = AccessMiddleware(access)
     dp.message.outer_middleware(guard)
@@ -93,9 +111,9 @@ def build_dispatcher(
 
 
 async def set_commands(bot: Bot) -> None:
-    for lang, cmds in COMMANDS.items():
+    for lang in ("ar", "en"):
         await bot.set_my_commands(
-            [BotCommand(command=c, description=d) for c, d in cmds],
+            [BotCommand(command=c, description=d) for c, d in build_commands(lang)],
             scope=BotCommandScopeDefault(),
             language_code=None if lang == "en" else lang,
         )
@@ -141,16 +159,23 @@ async def run_bot(bot: Bot, username: str | None, stack: contextlib.AsyncExitSta
         coordinator = build_coordinator(bot)
 
     # Rawdah reminder assistant (never contacts Nusuk). Its store is Redis-shared with the worker,
-    # which fires due reminders onto navigo:events.
+    # which fires due reminders onto navigo:events. The restaurant assistant shares the same store
+    # (reminders are distinguished by `topic`).
     rem_redis = redis.Redis.from_url(settings.redis_url.get_secret_value(), decode_responses=True)
-    rawdah = RawdahAssistant(RedisReminderStore(rem_redis), coordinator.notifier)
-    # Flight search (Duffel TEST mode, search + display only; no booking).
+    reminder_store = RedisReminderStore(rem_redis)
+    rawdah = RawdahAssistant(reminder_store, coordinator.notifier)
+    # Flight search (Duffel TEST mode, search + display + test order).
     flight = FlightAssistant(coordinator.notifier)
+    # Restaurant discovery (Google Places, discovery only; reuses the reminder store).
+    restaurants = RestaurantAssistant(reminder_store, coordinator.notifier)
 
     async def dispatch_event(event: dict) -> None:
         if event.get("type") == "reminder_due":
             async with coordinator.user_lock(int(event.get("user_id") or 0)):
-                await rawdah.deliver(event)
+                if event.get("topic") == "restaurant":
+                    await restaurants.deliver(event)
+                else:
+                    await rawdah.deliver(event)
         else:
             await coordinator.handle_event(event)
 
@@ -168,7 +193,7 @@ async def run_bot(bot: Bot, username: str | None, stack: contextlib.AsyncExitSta
         )
         if not access.admins():
             log.warning("ADMIN_USER_IDS is empty: nobody can approve new users")
-        await build_dispatcher(coordinator, access, rawdah, flight).start_polling(bot)
+        await build_dispatcher(coordinator, access, rawdah, flight, restaurants).start_polling(bot)
     finally:
         for task in background:
             task.cancel()

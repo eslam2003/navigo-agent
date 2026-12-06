@@ -42,3 +42,10 @@ class TelegramNotifier:
         except TelegramAPIError as e:
             log.warning("could not delete message %s: %s", message_id, type(e).__name__)
             return False
+
+    async def chat_action(self, chat_id: int, action: str = "typing") -> None:
+        # Best-effort "typing…" indicator; it expires after ~5s, so callers re-send it.
+        try:
+            await self.bot.send_chat_action(chat_id, action)
+        except TelegramAPIError as e:
+            log.debug("chat_action failed: %s", type(e).__name__)

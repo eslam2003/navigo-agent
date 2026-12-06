@@ -319,15 +319,16 @@ async def test_handler_keeps_message_order_and_shows_progress(monkeypatch):
     bot, coord = FakeBot(), FakeCoordinator()
     rawdah = object()  # not a Rawdah message, so the assistant is never called
 
-    class _NoFlight:
-        def is_active(self, uid):  # not a flight message, so the assistant is never called
+    class _NoAssistant:
+        def is_active(self, uid):  # not a flight/restaurant message, so never called
             return False
 
-    flight = _NoFlight()
+    flight = _NoAssistant()
+    restaurants = _NoAssistant()
     await asyncio.wait_for(
         asyncio.gather(
-            handlers.on_text(FakeMsg("slow"), bot, coord, rawdah, flight),
-            handlers.on_text(FakeMsg("fast"), bot, coord, rawdah, flight),
+            handlers.on_text(FakeMsg("slow"), bot, coord, rawdah, flight, restaurants),
+            handlers.on_text(FakeMsg("fast"), bot, coord, rawdah, flight, restaurants),
         ),
         timeout=5,
     )
@@ -390,8 +391,15 @@ async def test_flight_text_routes_to_flight_not_dialogue(monkeypatch):
         async def handle_text(self, uid, chat_id, lang, text):
             self.handled.append(text)
 
+    class _NoRestaurants:
+        def is_active(self, uid):
+            return False
+
     flight = FakeFlight()
+    restaurants = _NoRestaurants()
     # the bug-report message ("طيارة" + a CAI->DXB route) plus a bare two-airport route
     for msg in ("عايز أكد حجز طيارة بكرة من القاهرة لدبي", "من القاهرة لجدة"):
-        await handlers.on_text(FakeMsg(msg), object(), FakeCoordinator(), object(), flight)
+        await handlers.on_text(
+            FakeMsg(msg), object(), FakeCoordinator(), object(), flight, restaurants
+        )
     assert flight.handled == ["عايز أكد حجز طيارة بكرة من القاهرة لدبي", "من القاهرة لجدة"]

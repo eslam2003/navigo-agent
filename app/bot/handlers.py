@@ -21,6 +21,7 @@ from app.bot.booking import BookingCoordinator
 from app.bot.dialogue import respond
 from app.bot.flight import FlightAssistant, is_flight
 from app.bot.rawdah import RawdahAssistant, has_personal_data, is_rawdah, parse_cancel
+from app.bot.restaurants import RestaurantAssistant, is_restaurant
 from app.bot.texts import services_list, t
 from app.core.audit import audit
 from app.core.config import get_settings
@@ -160,6 +161,46 @@ async def on_flight_button(
         await flight.handle_callback(uid, chat_id, lang, cb.data)
 
 
+@router.message(Command("restaurants"))
+async def cmd_restaurants(
+    message: Message, coordinator: BookingCoordinator, restaurants: RestaurantAssistant
+) -> None:
+    uid, chat_id = message.from_user.id, message.chat.id
+    arg = (message.text or "").split(maxsplit=1)[1:]
+    async with coordinator.user_lock(uid):
+        lang = user_lang(message, coordinator, arg[0] if arg else None)
+        if arg and arg[0].strip():
+            await restaurants.start(uid, chat_id, lang, clean_text(arg[0]))
+        else:
+            await restaurants.show_prompt(chat_id, lang)
+
+
+@router.callback_query(F.data.startswith("rst:"))
+async def on_restaurant_button(
+    cb: CallbackQuery, bot: Bot, coordinator: BookingCoordinator, restaurants: RestaurantAssistant
+) -> None:
+    uid, lang = cb.from_user.id, user_lang(cb, coordinator)
+    chat_id = cb.message.chat.id if cb.message else uid
+    await cb.answer()
+    async with coordinator.user_lock(uid):
+        await restaurants.handle_callback(uid, chat_id, lang, cb.data)
+
+
+@router.message(F.location)
+async def on_location(
+    message: Message, coordinator: BookingCoordinator, restaurants: RestaurantAssistant
+) -> None:
+    """A shared location only matters to the restaurant search ("near me")."""
+    uid, chat_id = message.from_user.id, message.chat.id
+    if not restaurants.is_active(uid):
+        return
+    async with coordinator.user_lock(uid):
+        lang = user_lang(message, coordinator)
+        await restaurants.handle_location(
+            uid, chat_id, lang, message.location.latitude, message.location.longitude
+        )
+
+
 @router.message(Command("lang"))
 async def cmd_lang(message: Message, coordinator: BookingCoordinator) -> None:
     uid = message.from_user.id
@@ -292,13 +333,15 @@ async def on_delete_button(
     coordinator: BookingCoordinator,
     rawdah: RawdahAssistant,
     flight: FlightAssistant,
+    restaurants: RestaurantAssistant,
 ) -> None:
     uid, lang = cb.from_user.id, user_lang(cb, coordinator)
     if cb.data == "del:yes":
         async with coordinator.user_lock(uid):
             counts = await coordinator.delete_user_data(uid)
-            await rawdah.delete_user(uid)  # also wipe Rawdah reminders
+            await rawdah.delete_user(uid)  # wipes ALL reminders (both rawdah and restaurant topics)
             await flight.delete_user(uid)  # drop any in-progress flight search
+            await restaurants.delete_user(uid)  # drop any in-progress restaurant search
         text = t(lang, "delete_done", **counts)  # lang captured before prefs were deleted
     else:
         text = t(lang, "delete_kept")
@@ -382,6 +425,7 @@ async def on_text(
     coordinator: BookingCoordinator,
     rawdah: RawdahAssistant,
     flight: FlightAssistant,
+    restaurants: RestaurantAssistant,
 ) -> None:
     uid, chat_id = message.from_user.id, message.chat.id
     # One lock per user: replies stay in the same order as the user's messages.
@@ -406,6 +450,12 @@ async def on_text(
         # search is in progress, or when the text clearly asks about flights.
         if flight.is_active(uid) or is_flight(text):
             await flight.handle_text(uid, chat_id, lang, text)
+            return
+
+        # Restaurant discovery (Google Places, discovery only). Owns the message when it's waiting
+        # for a follow-up (a city or a reminder time), or when the text asks about restaurants.
+        if restaurants.is_active(uid) or is_restaurant(text):
+            await restaurants.handle_text(uid, chat_id, lang, text)
             return
         manual = coordinator.prefs.get(uid).lang_source == "manual"
         ctx = coordinator.conversations.get(uid)
