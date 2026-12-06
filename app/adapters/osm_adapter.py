@@ -42,6 +42,15 @@ class OsmGeocodeError(OsmError):
     """Nominatim could not resolve the place name to coordinates."""
 
 
+class OsmUnreachable(OsmError):
+    """Could not reach the OSM endpoint at all (DNS failure, connection refused/timed out)."""
+
+
+# HTTP statuses that mean "the public server is overloaded / at capacity", not a real error.
+# Overpass returns 429 (rate limit), or 502/503/504 ("currently at capacity") under load.
+_BUSY_STATUSES = frozenset({429, 502, 503, 504})
+
+
 @dataclass(frozen=True)
 class OsmQuery:
     """A restaurant search. Either coordinates (``latitude``/``longitude``) or an ``area`` name to
@@ -154,12 +163,14 @@ class OsmAdapter:
                 params={"q": area, "format": "jsonv2", "limit": 1},
                 headers=self._headers(),
             )
+        except httpx.ConnectError as e:
+            raise OsmUnreachable(f"cannot reach Nominatim: {type(e).__name__}") from e
         except httpx.TimeoutException as e:
             raise OsmRateLimited("Nominatim timed out (busy)") from e
         except httpx.HTTPError as e:
             raise OsmError(f"Nominatim request failed: {type(e).__name__}") from e
-        if resp.status_code == 429:
-            raise OsmRateLimited("Nominatim throttled the request")
+        if resp.status_code in _BUSY_STATUSES:
+            raise OsmRateLimited(f"Nominatim busy (HTTP {resp.status_code})")
         if resp.status_code >= 400:
             raise OsmError(f"Nominatim returned HTTP {resp.status_code}")
         try:
@@ -191,12 +202,14 @@ class OsmAdapter:
             resp = await self._client.post(
                 self._overpass_url, data={"data": ql}, headers=self._headers()
             )
+        except httpx.ConnectError as e:
+            raise OsmUnreachable(f"cannot reach Overpass: {type(e).__name__}") from e
         except httpx.TimeoutException as e:
             raise OsmRateLimited("Overpass timed out (busy)") from e
         except httpx.HTTPError as e:
             raise OsmError(f"Overpass request failed: {type(e).__name__}") from e
-        if resp.status_code == 429:
-            raise OsmRateLimited("Overpass throttled the request")
+        if resp.status_code in _BUSY_STATUSES:  # 502/503/504 "at capacity", or 429 rate limit
+            raise OsmRateLimited(f"Overpass busy (HTTP {resp.status_code})")
         if resp.status_code >= 400:
             log.warning("overpass error: status=%s", resp.status_code)
             raise OsmError(f"Overpass returned HTTP {resp.status_code}")

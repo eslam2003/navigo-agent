@@ -16,6 +16,7 @@ from app.adapters.osm_adapter import (
     OsmGeocodeError,
     OsmQuery,
     OsmRateLimited,
+    OsmUnreachable,
     Restaurant,
     parse_restaurants,
 )
@@ -147,6 +148,25 @@ async def test_adapter_timeout_maps_to_busy():
     await a.close()
 
 
+@pytest.mark.parametrize("status", [429, 502, 503, 504])
+async def test_adapter_capacity_statuses_map_to_busy(status):
+    # The real root cause: the public Overpass server returns 502 "at capacity" under load.
+    a = OsmAdapter(client=_client(lambda r: httpx.Response(status)))
+    with pytest.raises(OsmRateLimited):
+        await a.search(OsmQuery(latitude=1.0, longitude=2.0))
+    await a.close()
+
+
+async def test_adapter_connect_error_maps_to_unreachable():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("no route", request=request)
+
+    a = OsmAdapter(client=_client(handler))
+    with pytest.raises(OsmUnreachable):
+        await a.search(OsmQuery(latitude=1.0, longitude=2.0))
+    await a.close()
+
+
 # ----------------------------------------------------------------- NL helpers
 def test_is_restaurant():
     assert is_restaurant("مطاعم إيطالي في دبي")
@@ -235,6 +255,18 @@ async def test_busy_message_on_rate_limit():
     fa = RestaurantAssistant(ReminderStore(), n, busy, clock=_clock)
     await fa.handle_text(1, 10, "ar", "مطاعم في دبي")
     assert t("ar", "rest_busy") in n.texts
+
+
+async def test_unreachable_message_distinct_from_generic():
+    n = FakeNotifier()
+
+    async def down(q):
+        raise OsmUnreachable("no route")
+
+    fa = RestaurantAssistant(ReminderStore(), n, down, clock=_clock)
+    await fa.handle_text(1, 10, "ar", "مطاعم في دبي")
+    assert n.texts[-1] == t("ar", "rest_unreachable")
+    assert t("ar", "rest_error") not in n.texts  # never the vague one
 
 
 async def test_near_me_asks_for_location_then_searches():

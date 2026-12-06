@@ -28,6 +28,7 @@ from app.adapters.osm_adapter import (
     OsmGeocodeError,
     OsmQuery,
     OsmRateLimited,
+    OsmUnreachable,
     Restaurant,
 )
 from app.agent.reminders import Reminder, ReminderStore, new_id
@@ -266,11 +267,15 @@ class RestaurantAssistant:
         except OsmGeocodeError:
             await self.notifier.send(chat_id, t(lang, "rest_geocode_fail"))
             return
+        except OsmUnreachable as e:
+            log.warning("osm unreachable for user=%s: %s: %s", user_id, type(e).__name__, e)
+            await self.notifier.send(chat_id, t(lang, "rest_unreachable"))
+            return
         except OsmRateLimited:
             await self.notifier.send(chat_id, t(lang, "rest_busy"))
             return
-        except OsmError:
-            log.warning("osm search failed for user=%s", user_id)
+        except OsmError as e:
+            log.warning("osm search failed for user=%s: %s: %s", user_id, type(e).__name__, e)
             await self.notifier.send(chat_id, t(lang, "rest_error"))
             return
         except Exception:
