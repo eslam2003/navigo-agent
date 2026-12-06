@@ -62,6 +62,8 @@ def test_settings_urls_are_secret():
         ("blob gAAAAABnFakeFernetTokenFakeFernetToken1234567890", "FakeFernetToken"),
         ("Authorization: Bearer abcdefghijklmnopqrstuvwxyz", "abcdefghijklmnop"),
         ("captcha_answer=XK7Q2 sent", "XK7Q2"),
+        ("duffel token duffel_test_abc123DEF456ghi789 used", "duffel_test_abc123DEF456ghi789"),
+        ("leaked duffel_live_SECRETtoken0123456789 here", "duffel_live_SECRETtoken0123456789"),
     ],
 )
 def test_redact_sensitive_values(raw, secret):

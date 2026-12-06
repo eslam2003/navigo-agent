@@ -1,7 +1,9 @@
-"""Duffel flight search (Stage 3: search + display only). Offline with a mocked httpx transport,
-plus one opt-in live test (RUN_DUFFEL_LIVE=1) against Duffel TEST mode. No booking is exercised.
+"""Duffel flights (Stage 4: search + display + TEST-mode order). Offline with a mocked httpx
+transport, plus opt-in live tests (RUN_DUFFEL_LIVE=1) against Duffel TEST mode. No real money and no
+live token is ever used.
 """
 
+import json
 import os
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -9,12 +11,16 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 
-from app.adapters.base import AdapterError, SlotInfo
+from app.adapters.base import AdapterError, AuthError, SlotInfo
 from app.adapters.duffel_adapter import (
     DuffelAdapter,
     DuffelError,
     DuffelNotConfigured,
     DuffelOffer,
+    DuffelOfferExpired,
+    DuffelOrder,
+    DuffelOrderInvalid,
+    DuffelPriceChanged,
     FlightQuery,
     parse_offers,
 )
@@ -108,6 +114,18 @@ def test_parse_offers_sorts_cheapest_first_and_counts_stops():
 def test_parse_offers_skips_malformed():
     assert parse_offers({"data": {"offers": [{"id": "x", "slices": []}]}}) == []
     assert parse_offers({}) == []
+
+
+def test_parse_offers_captures_passenger_ids():
+    seg = [_seg("CAI", "JED", "2026-12-10T08:00:00", "2026-12-10T10:30:00")]
+    off = _offer("off_1", "100.00", seg)
+    off["passengers"] = [{"id": "pas_a"}, {"id": "pas_b"}]
+    offers = parse_offers({"data": {"offers": [off]}}, passengers=2)
+    assert offers[0].passenger_ids == ("pas_a", "pas_b")
+    # fall back to the offer-request-level passenger ids when the offer has none
+    off2 = _offer("off_2", "100.00", seg)
+    offers2 = parse_offers({"data": {"passengers": [{"id": "pas_x"}], "offers": [off2]}})
+    assert offers2[0].passenger_ids == ("pas_x",)
 
 
 # ----------------------------------------------------------------- adapter (offline)
@@ -206,11 +224,148 @@ async def test_adapter_maps_http_error():
     await client.aclose()
 
 
+# ----------------------------------------------------------------- order (offline)
+def _bookable_offer(pax_ids=("pas_1", "pas_2")):
+    return DuffelOffer(
+        id="off_book", airline="Duffel Airways", origin="CAI", destination="JED",
+        departure=datetime(2026, 12, 10, 8, 0), arrival=datetime(2026, 12, 10, 10, 30),
+        stops=0, duration_minutes=150, total_amount="321.00", total_currency="GBP",
+        passengers=len(pax_ids), passenger_ids=tuple(pax_ids),
+    )  # fmt: skip
+
+
+def _order_handler(seen, *, fresh_amount="321.00", offer_status=200, order_status=201, order=None):
+    """Path-aware mock: GET /air/offers/{id} (re-fetch) then POST /air/orders."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and request.url.path.startswith("/air/offers/"):
+            if offer_status >= 400:
+                return httpx.Response(offer_status, json={"errors": []})
+            return httpx.Response(200, json={"data": {
+                "id": "off_book", "total_amount": fresh_amount, "total_currency": "GBP",
+                "passengers": [{"id": "pas_1"}, {"id": "pas_2"}],
+            }})  # fmt: skip
+        if request.method == "POST" and request.url.path == "/air/orders":
+            seen["body"] = json.loads(request.content)
+            body = (
+                order
+                if order is not None
+                else {"data": {"id": "ord_123", "booking_reference": "ZZABC1", "live_mode": False}}
+            )
+            return httpx.Response(order_status, json=body)
+        return httpx.Response(404, json={"errors": []})
+
+    return handler
+
+
+async def test_create_order_refetches_price_and_sends_dummy_passengers():
+    seen = {}
+    # the offer re-prices on re-fetch (search was 321.00, now 345.67): pay the FRESH price
+    client = _client(_order_handler(seen, fresh_amount="345.67"))
+    adapter = DuffelAdapter(token=TOKEN, client=client)
+    order = await adapter.create_order(_bookable_offer())
+    await client.aclose()
+    assert isinstance(order, DuffelOrder)
+    assert order.id == "ord_123" and order.ref == "ZZABC1" and order.live_mode is False
+    data = seen["body"]["data"]
+    assert data["type"] == "instant" and data["selected_offers"] == ["off_book"]
+    assert data["payments"][0] == {"type": "balance", "currency": "GBP", "amount": "345.67"}
+    # passengers reference the offer ids and carry ONLY fixed dummy data (letters-only, no real PII)
+    assert [p["id"] for p in data["passengers"]] == ["pas_1", "pas_2"]
+    assert all(p["email"] == "test@example.com" for p in data["passengers"])
+    assert all(p["given_name"].isalpha() for p in data["passengers"])  # no digits -> Duffel-valid
+
+
+async def test_create_order_classifies_errors():
+    # expired offer: the re-fetch 404s
+    seen = {}
+    c1 = _client(_order_handler(seen, offer_status=404))
+    with pytest.raises(DuffelOfferExpired):
+        await DuffelAdapter(token=TOKEN, client=c1).create_order(_bookable_offer())
+    await c1.aclose()
+
+    # price change: order POST 422 with an amount pointer
+    price_err = {
+        "errors": [
+            {
+                "type": "validation_error",
+                "code": "x",
+                "source": {"pointer": "/payments/0/amount"},
+                "title": "bad amount",
+            }
+        ]
+    }
+    c2 = _client(_order_handler(seen, order_status=422, order=price_err))
+    with pytest.raises(DuffelPriceChanged):
+        await DuffelAdapter(token=TOKEN, client=c2).create_order(_bookable_offer())
+    await c2.aclose()
+
+    # validation: order POST 422 on given_name
+    val_err = {
+        "errors": [
+            {
+                "type": "validation_error",
+                "code": "validation_format",
+                "source": {"pointer": "/passengers/0/given_name"},
+                "title": "Invalid",
+            }
+        ]
+    }
+    c3 = _client(_order_handler(seen, order_status=422, order=val_err))
+    with pytest.raises(DuffelOrderInvalid):
+        await DuffelAdapter(token=TOKEN, client=c3).create_order(_bookable_offer())
+    await c3.aclose()
+
+    # bad token on re-fetch -> AuthError
+    c4 = _client(_order_handler(seen, offer_status=401))
+    with pytest.raises(AuthError):
+        await DuffelAdapter(token=TOKEN, client=c4).create_order(_bookable_offer())
+    await c4.aclose()
+
+    # 2xx order with no booking_reference is still an error (never show an empty ref)
+    c5 = _client(_order_handler(seen, order={"data": {}}))
+    with pytest.raises(DuffelError):
+        await DuffelAdapter(token=TOKEN, client=c5).create_order(_bookable_offer())
+    await c5.aclose()
+
+
+async def test_live_order_needs_both_gates(monkeypatch):
+    """A live token is accepted only when DUFFEL_LIVE_ENABLED=true, and a live order still needs an
+    explicit real-money confirmation — two independent gates."""
+    from app.core.config import get_settings
+
+    # Gate 1: with live disabled (default), a live token is refused on construction.
+    with pytest.raises(DuffelError):
+        DuffelAdapter(token="duffel_live_xyz")  # gitleaks:allow  (fabricated)
+
+    # Gate 2: even with live enabled, create_order without confirm_real_money refuses.
+    monkeypatch.setattr(get_settings(), "duffel_live_enabled", True)
+    client = _client(lambda r: httpx.Response(201, json={"data": {"booking_reference": "X"}}))
+    adapter = DuffelAdapter(token="duffel_live_xyz", client=client)  # gitleaks:allow  (fabricated)
+    with pytest.raises(DuffelError):
+        await adapter.create_order(_bookable_offer())  # confirm_real_money defaults False
+    await adapter.close()
+
+
 # ----------------------------------------------------------------- NL parsing
 def test_is_flight():
     assert is_flight("رحلة من القاهرة لجدة")
     assert is_flight("I want a flight to Dubai")
     assert not is_flight("احجزلي ميعاد تجديد جواز")
+
+
+def test_is_flight_text_variants():
+    # the reported bug: "طيارة" (airplane) + a route must route to flights, not the Nusuk menu
+    assert is_flight("عايز أكد حجز طيارة بكرة من القاهرة لدبي")
+    assert is_flight("حجز طياره")
+    assert is_flight("book a plane ticket")
+    # a bare route between two known airports is a strong flight signal
+    assert is_flight("من القاهرة لجدة")
+    assert is_flight("CAI to DXB")
+    # non-flight bookings (mock services, single place) must NOT be captured
+    assert not is_flight("عايز أحجز كشف أسنان")
+    assert not is_flight("احجزلي ميعاد تجديد جواز في القاهرة")
+    assert not is_flight("remind me about Rawdah")
 
 
 def test_resolve_place():
@@ -329,6 +484,77 @@ async def test_cancel_clears_draft():
     assert n.texts[-1] == t("ar", "flight_cancelled")
 
 
+def _book_data(sent_row) -> list[str]:
+    return [d for row in (sent_row[2] or []) for (_, d) in row]
+
+
+async def test_booking_flow_confirms_and_is_idempotent():
+    n = FakeNotifier()
+    orders: list[DuffelOffer] = []
+
+    async def searcher(q):
+        return [_OFFER]
+
+    async def orderer(offer):
+        orders.append(offer)
+        return DuffelOrder(
+            id="ord_1", ref="ZZPNR9", total_amount=offer.total_amount,
+            total_currency=offer.total_currency, passengers=offer.passengers,
+        )  # fmt: skip
+
+    fa = FlightAssistant(n, searcher, orderer, clock=_clock)
+    await fa.handle_text(1, 10, "ar", "رحلة من القاهرة لجدة بكرة لفردين")
+    # the offers message carries a [book] button per offer
+    book = next(d for d in _book_data(n.sent[-1]) if d.startswith("fl:book:"))
+
+    await fa.handle_callback(1, 10, "ar", book)
+    # a review message with a confirm button is shown
+    assert "Duffel Airways" in n.texts[-1]
+    confirm = next(d for d in _book_data(n.sent[-1]) if d.startswith("fl:confirm:"))
+
+    await fa.handle_callback(1, 10, "ar", confirm)
+    assert "ZZPNR9" in "\n".join(n.texts)
+    assert len(orders) == 1
+
+    # a second confirm (double press / replay) must NOT create a second order
+    await fa.handle_callback(1, 10, "ar", confirm)
+    assert len(orders) == 1
+    assert t("ar", "flight_already_booked", ref="ZZPNR9") in n.texts
+
+
+async def test_booking_button_from_old_search_is_rejected():
+    n = FakeNotifier()
+
+    async def searcher(q):
+        return [_OFFER]
+
+    fa = FlightAssistant(n, searcher, clock=_clock)
+    await fa.handle_text(1, 10, "ar", "رحلة من القاهرة لجدة بكرة لفردين")
+    old_book = next(d for d in _book_data(n.sent[-1]) if d.startswith("fl:book:"))
+    # a second search bumps the generation; the OLD button must no longer resolve to an offer
+    await fa.handle_text(1, 10, "ar", "رحلة من القاهرة لدبي بكرة لفردين")
+    await fa.handle_callback(1, 10, "ar", old_book)
+    assert n.texts[-1] == t("ar", "flight_book_expired")
+
+
+async def test_booking_order_error_message():
+    n = FakeNotifier()
+
+    async def searcher(q):
+        return [_OFFER]
+
+    async def orderer(offer):
+        raise DuffelError("stale offer")
+
+    fa = FlightAssistant(n, searcher, orderer, clock=_clock)
+    await fa.handle_text(1, 10, "ar", "رحلة من القاهرة لجدة بكرة لفردين")
+    book = next(d for d in _book_data(n.sent[-1]) if d.startswith("fl:book:"))
+    await fa.handle_callback(1, 10, "ar", book)
+    confirm = next(d for d in _book_data(n.sent[-1]) if d.startswith("fl:confirm:"))
+    await fa.handle_callback(1, 10, "ar", confirm)
+    assert t("ar", "flight_order_error") in n.texts
+
+
 async def test_no_token_shows_config_message(no_duffel_token):
     # Default searcher builds a real DuffelAdapter; with no token it raises DuffelNotConfigured,
     # which the assistant turns into the "not configured" message (no network).
@@ -361,5 +587,28 @@ async def test_live_search_test_mode():
         if offers:
             assert isinstance(offers[0], DuffelOffer)
             assert offers[0].total_amount
+    finally:
+        await adapter.close()
+
+
+@pytest.mark.live
+@pytest.mark.skipif(
+    not (os.getenv("RUN_DUFFEL_LIVE") and os.getenv("DUFFEL_TEST_TOKEN")),
+    reason="set RUN_LIVE=1, RUN_DUFFEL_LIVE=1 and DUFFEL_TEST_TOKEN to run",
+)
+async def test_live_order_test_mode():
+    """One real TEST-mode order against Duffel Airways (ZZ). Spends no real money; a live token is
+    rejected by the skip-guard assertion."""
+    token = os.environ["DUFFEL_TEST_TOKEN"]
+    assert token.startswith("duffel_test_"), "live test must use a TEST token only"
+    adapter = DuffelAdapter(token=token)
+    try:
+        q = FlightQuery("LHR", "JFK", date.today() + timedelta(days=21), 1)
+        offers = await adapter.search(q)
+        if not offers:
+            pytest.skip("no test offers returned for this route/date")
+        order = await adapter.create_order(offers[0])  # confirm_real_money False -> test only
+        assert order.ref and isinstance(order, DuffelOrder)
+        assert order.live_mode is False
     finally:
         await adapter.close()

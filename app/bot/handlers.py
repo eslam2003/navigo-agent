@@ -149,7 +149,9 @@ async def on_flight_button(
     uid, lang = cb.from_user.id, user_lang(cb, coordinator)
     chat_id = cb.message.chat.id if cb.message else uid
     await cb.answer()
-    if cb.message:  # remove the pressed keyboard so a step can't be answered twice
+    # Remove the pressed keyboard so a step can't be answered twice — EXCEPT the offers message's
+    # per-offer [book] buttons, so the user can still pick a different offer after viewing one.
+    if cb.message and not cb.data.startswith("fl:book:"):
         with contextlib.suppress(Exception):
             await bot.edit_message_reply_markup(
                 chat_id=chat_id, message_id=cb.message.message_id, reply_markup=None

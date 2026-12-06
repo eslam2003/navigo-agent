@@ -335,3 +335,63 @@ async def test_handler_keeps_message_order_and_shows_progress(monkeypatch):
     assert "typing" in sent
     # the user wrote English, so the progress message follows their language
     assert texts == [T["en"]["processing"], "EDIT:reply:slow", "reply:fast"]
+
+
+async def test_flight_text_routes_to_flight_not_dialogue(monkeypatch):
+    """A natural-language flight message (keyword OR a two-airport route) must go to the flight
+    assistant and NEVER reach the dialogue (which would show the Nusuk/mock services menu)."""
+    from app.bot import handlers
+
+    def _boom(*a, **kw):
+        raise AssertionError("dialogue.respond must not be called for a flight message")
+
+    monkeypatch.setattr(handlers, "respond", _boom)
+    monkeypatch.setattr(handlers, "get_llm", lambda: None)
+
+    class FakeUser:
+        id = 7
+        language_code = "ar"
+        full_name = "T"
+
+    class FakeMsg:
+        message_id = 1
+
+        def __init__(self, text):
+            self.text, self.from_user = text, FakeUser()
+            self.chat = type("C", (), {"id": 1})()
+
+        async def answer(self, text):
+            pass
+
+    class FakeCoordinator:
+        from app.agent.prefs import PrefsStore
+
+        prefs = PrefsStore()
+        conversations = ConversationStore()
+        _lock = asyncio.Lock()
+
+        def user_lock(self, uid):
+            return self._lock
+
+        def has_login(self, uid):
+            return False
+
+    class FakeRawdah:
+        def __init__(self):
+            self.called = False
+
+    class FakeFlight:
+        def __init__(self):
+            self.handled: list[str] = []
+
+        def is_active(self, uid):
+            return False
+
+        async def handle_text(self, uid, chat_id, lang, text):
+            self.handled.append(text)
+
+    flight = FakeFlight()
+    # the bug-report message ("طيارة" + a CAI->DXB route) plus a bare two-airport route
+    for msg in ("عايز أكد حجز طيارة بكرة من القاهرة لدبي", "من القاهرة لجدة"):
+        await handlers.on_text(FakeMsg(msg), object(), FakeCoordinator(), object(), flight)
+    assert flight.handled == ["عايز أكد حجز طيارة بكرة من القاهرة لدبي", "من القاهرة لجدة"]

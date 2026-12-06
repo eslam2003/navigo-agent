@@ -242,7 +242,44 @@ T = {
         "flight_pax_one": "راكب واحد",
         "flight_pax_many": "{n} ركاب",
         "flight_note_test": (
-            "ℹ️ أسعار ومواعيد تجريبية من طيران Duffel التجريبي (ZZ)، مش حقيقية — ولسه مفيش حجز."
+            "ℹ️ أسعار ومواعيد تجريبية من طيران Duffel التجريبي (ZZ)، مش حقيقية.\n"
+            "دوس «احجز» على أي رحلة لحجز تجريبي (test mode، من غير فلوس حقيقية)."
+        ),
+        "btn_flight_book": "✈️ احجز {n}",
+        "flight_book_review": (
+            "🧾 مراجعة الحجز التجريبي:\n"
+            "✈️ {airline}\n"
+            "{origin} ← {dest} — {dep_date} {dep_time} ← {arr_time}\n"
+            "({info})\n"
+            "👤 الركاب: {pax}\n"
+            "💰 {price} {cur}\n\n"
+            "بيانات الراكب: بيانات تجريبية ثابتة (Test Traveller)، مش بياناتك الحقيقية.\n"
+            "⚠️ ده حجز تجريبي على test mode — مش بفلوس حقيقية ومش تذكرة فعلية.\n"
+            "تأكّد؟"
+        ),
+        "btn_flight_confirm": "✅ أكّد الحجز التجريبي",
+        "btn_flight_book_cancel": "✖️ إلغاء",
+        "flight_booking": "بعمل الحجز التجريبي… ⏳",
+        "flight_booked": (
+            "تم الحجز التجريبي ✅\n"
+            "رقم الحجز (PNR): {ref}\n"
+            "{origin} ← {dest}\n"
+            "ℹ️ حجز تجريبي على Duffel test mode — مش تذكرة حقيقية ومدفعتش أي حاجة."
+        ),
+        "flight_already_booked": "الرحلة دي محجوزة لك بالفعل ✅ رقم الحجز: {ref}",
+        "flight_book_cancelled": "تمام، لغيت الحجز. العروض لسه موجودة لو غيّرت رأيك.",
+        "flight_book_expired": "العروض دي خلص وقتها ⏳ دوّر من تاني بـ /flight.",
+        "flight_offer_expired": (
+            "العرض ده خلص وقته على Duffel ⏳ العروض بتبور بسرعة — دوّر تاني بـ /flight واحجز بسرعة."
+        ),
+        "flight_price_changed": (
+            "سعر الرحلة اتغيّر من ساعة البحث 💱 دوّر تاني بـ /flight عشان تشوف السعر الجديد."
+        ),
+        "flight_order_invalid": (
+            "فيه مشكلة في بيانات الحجز التجريبي من ناحيتنا 😕 بلّغ المالك (مش مشكلة منك)."
+        ),
+        "flight_order_error": (
+            "رجع خطأ من Duffel وأنا بعمل الحجز 😕 جرّب تاني كمان شوية بـ /flight."
         ),
         "flight_cancelled": "تمام، لغيت البحث. ✋",
         "btn_flight_type": "✏️ اكتب",
@@ -498,8 +535,48 @@ T = {
         "flight_pax_one": "1 passenger",
         "flight_pax_many": "{n} passengers",
         "flight_note_test": (
-            "ℹ️ These are test prices/times from Duffel's test airline (ZZ), not real — and "
-            "no booking yet."
+            "ℹ️ These are test prices/times from Duffel's test airline (ZZ), not real.\n"
+            "Tap «Book» on any flight for a TEST booking (test mode, no real money)."
+        ),
+        "btn_flight_book": "✈️ Book {n}",
+        "flight_book_review": (
+            "🧾 Review your TEST booking:\n"
+            "✈️ {airline}\n"
+            "{origin} → {dest} — {dep_date} {dep_time} → {arr_time}\n"
+            "({info})\n"
+            "👤 Passengers: {pax}\n"
+            "💰 {price} {cur}\n\n"
+            "Passenger data: fixed test data (Test Traveller), not your real details.\n"
+            "⚠️ This is a TEST order in test mode — no real money and not a real ticket.\n"
+            "Confirm?"
+        ),
+        "btn_flight_confirm": "✅ Confirm test booking",
+        "btn_flight_book_cancel": "✖️ Cancel",
+        "flight_booking": "Placing the test booking… ⏳",
+        "flight_booked": (
+            "Test booking done ✅\n"
+            "Booking reference (PNR): {ref}\n"
+            "{origin} → {dest}\n"
+            "ℹ️ A Duffel test-mode order — not a real ticket and nothing was paid."
+        ),
+        "flight_already_booked": "This flight is already booked for you ✅ Reference: {ref}",
+        "flight_book_cancelled": (
+            "OK, cancelled. The offers are still there if you change your mind."
+        ),
+        "flight_book_expired": "Those offers have expired ⏳ Search again with /flight.",
+        "flight_offer_expired": (
+            "This offer has expired on Duffel ⏳ Offers go stale fast — search again with "
+            "/flight and book quickly."
+        ),
+        "flight_price_changed": (
+            "The fare changed since you searched 💱 Search again with /flight to see the new price."
+        ),
+        "flight_order_invalid": (
+            "There's a problem with the test-booking data on our side 😕 Please tell the owner "
+            "(not your fault)."
+        ),
+        "flight_order_error": (
+            "Duffel returned an error while booking 😕 Please try again shortly with /flight."
         ),
         "flight_cancelled": "OK, search cancelled. ✋",
         "btn_flight_type": "✏️ Type",

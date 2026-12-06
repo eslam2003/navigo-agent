@@ -1,12 +1,17 @@
-"""Duffel flights adapter — Stage 3: SEARCH + DISPLAY offers only (TEST MODE ONLY).
+"""Duffel flights adapter — Stage 4: SEARCH + DISPLAY offers + create a TEST-mode order.
 
 See docs/duffel-integration-plan.md. This adapter is an HTTP API client (httpx), not a browser:
 no Playwright session, no OTP, no CAPTCHA. The API token IS the session.
 
 HARD RULES enforced here:
-- TEST MODE ONLY: the configured token must start with ``duffel_test_``. A live token
-  (``duffel_live_...``) or any other shape is rejected on construction. Live booking is NOT wired.
-- NO BOOKING yet: ``book()`` always raises ``AdapterError``. Only offer search is implemented.
+- TEST MODE by default: the configured token must start with ``duffel_test_``. A live token
+  (``duffel_live_...``) is refused on construction unless ``duffel_live_enabled`` is True; any other
+  shape is always refused. With the default settings a paid (live) order is impossible.
+- ``create_order()`` places a flight order. In TEST mode it spends no real money and uses fixed
+  dummy passenger data (no real PII). A live order additionally requires ``confirm_real_money=True``
+  AND ``duffel_live_enabled`` — two independent gates — so it can never happen by default.
+- ``book()`` (the SiteAdapter/LangGraph entry point) stays disabled: flights are driven by the
+  dedicated FlightAssistant, not the graph, so ``book()`` always raises.
 - The token is read via ``get_settings()`` at the point of use and never logged (also masked by the
   logging redaction filter).
 """
@@ -34,6 +39,21 @@ _IATA = re.compile(r"^[A-Za-z]{3}$")
 _TEST_PREFIX = "duffel_test_"
 _ISO_DUR = re.compile(r"PT(?:(\d+)H)?(?:(\d+)M)?")
 
+# Fixed dummy passenger data for TEST mode — NO real PII is ever collected or sent. Duffel validates
+# these fields strictly: given_name/family_name must be LETTERS ONLY (no digits), and phone_number
+# must pass Duffel's own validator (a bare +44770090xxxx test number is rejected). Values below are
+# verified to be accepted by the test airline (ZZ).
+_DUMMY_PASSENGER = {
+    "title": "mr",
+    "gender": "m",
+    "family_name": "Traveller",
+    "born_on": "1990-01-01",
+    "email": "test@example.com",
+    "phone_number": "+442080160508",
+}
+# Letters-only given names so multiple travellers on one order are still distinct.
+_GIVEN_NAMES = ["Alex", "Sam", "Jordan", "Taylor", "Morgan", "Casey", "Riley", "Jamie", "Drew"]
+
 
 class DuffelError(AdapterError):
     """A Duffel API call failed or returned something unusable."""
@@ -41,6 +61,18 @@ class DuffelError(AdapterError):
 
 class DuffelNotConfigured(DuffelError):
     """No Duffel TEST token is configured (DUFFEL_TEST_TOKEN unset)."""
+
+
+class DuffelOfferExpired(DuffelError):
+    """The selected offer is no longer available (offers go stale) — re-search is required."""
+
+
+class DuffelPriceChanged(DuffelError):
+    """The offer re-priced between search and order; the shown price no longer holds."""
+
+
+class DuffelOrderInvalid(DuffelError):
+    """Duffel rejected the order payload (validation) — a bug in what we sent, not the user."""
 
 
 @dataclass(frozen=True)
@@ -95,7 +127,20 @@ class DuffelOffer:
     total_amount: str
     total_currency: str
     passengers: int = 1
+    passenger_ids: tuple[str, ...] = ()  # offer-request passenger ids, needed to create an order
     _raw_amount: float = field(default=0.0, repr=False)
+
+
+@dataclass(frozen=True)
+class DuffelOrder:
+    """A created order. ``ref`` is the airline PNR (Duffel ``booking_reference``)."""
+
+    id: str
+    ref: str
+    total_amount: str
+    total_currency: str
+    passengers: int
+    live_mode: bool = False
 
 
 def _dt(value: str | None) -> datetime | None:
@@ -116,10 +161,18 @@ def _duration_minutes(iso: str | None) -> int | None:
     return int(m.group(1) or 0) * 60 + int(m.group(2) or 0)
 
 
+def _passenger_ids(offer: dict, request_ids: tuple[str, ...]) -> tuple[str, ...]:
+    """Each offer references the offer-request passenger ids; fall back to request-level ones."""
+    ids = tuple(p.get("id", "") for p in (offer.get("passengers") or []) if p.get("id"))
+    return ids or request_ids
+
+
 def parse_offers(data: dict, passengers: int = 1) -> list[DuffelOffer]:
     """Map a Duffel offer-request response to sorted (cheapest-first) DuffelOffer list."""
+    body = data.get("data") or {}
+    request_ids = tuple(p.get("id", "") for p in (body.get("passengers") or []) if p.get("id"))
     offers: list[DuffelOffer] = []
-    for off in (data.get("data") or {}).get("offers") or []:
+    for off in body.get("offers") or []:
         slices = off.get("slices") or []
         if not slices:
             continue
@@ -149,6 +202,7 @@ def parse_offers(data: dict, passengers: int = 1) -> list[DuffelOffer]:
                 total_amount=amount,
                 total_currency=off.get("total_currency") or "",
                 passengers=passengers,
+                passenger_ids=_passenger_ids(off, request_ids),
                 _raw_amount=raw,
             )
         )
@@ -177,11 +231,12 @@ class DuffelAdapter(SiteAdapter):
             tok = s.duffel_test_token.get_secret_value()
         if not tok:
             raise DuffelNotConfigured("DUFFEL_TEST_TOKEN is not set")
-        if not tok.startswith(_TEST_PREFIX):
-            # Fail closed: live/unknown tokens are never used (booking + live are not wired).
+        self._is_test = tok.startswith(_TEST_PREFIX)
+        if not self._is_test and not s.duffel_live_enabled:
+            # Fail closed: a non-test token is refused unless the owner explicitly enabled live.
             raise DuffelError(
-                "refusing a non-test Duffel token: TEST MODE ONLY "
-                "(token must start with duffel_test_)"
+                "refusing a non-test Duffel token: TEST MODE ONLY by default "
+                "(token must start with duffel_test_; set DUFFEL_LIVE_ENABLED=true to allow live)"
             )
         self.query = query
         self._token = tok
@@ -195,6 +250,7 @@ class DuffelAdapter(SiteAdapter):
             "Authorization": f"Bearer {tok}",
             "Duffel-Version": version or s.duffel_version,
             "Accept": "application/json",
+            "Accept-Encoding": "gzip",
             "Content-Type": "application/json",
         }
 
@@ -222,6 +278,118 @@ class DuffelAdapter(SiteAdapter):
             raise DuffelError("Duffel returned non-JSON") from e
         offers = parse_offers(data, passengers=q.passengers)
         return offers[: self._max_offers]
+
+    def _order_body(
+        self, offer: DuffelOffer, amount: str, currency: str, passenger_ids: tuple[str, ...]
+    ) -> dict:
+        """Build the create-order payload with FIXED dummy passengers (TEST mode: no real PII)."""
+        ids = (
+            passenger_ids
+            or offer.passenger_ids
+            or tuple(f"pas_{i}" for i in range(offer.passengers))
+        )
+        passengers = [
+            {"id": pid, "given_name": _GIVEN_NAMES[i % len(_GIVEN_NAMES)], **_DUMMY_PASSENGER}
+            for i, pid in enumerate(ids)
+        ]
+        return {
+            "data": {
+                "type": "instant",
+                "selected_offers": [offer.id],
+                "payments": [{"type": "balance", "currency": currency, "amount": amount}],
+                "passengers": passengers,
+            }
+        }
+
+    async def _refresh_offer(self, offer: DuffelOffer) -> tuple[str, str, tuple[str, ...]]:
+        """Re-fetch the chosen offer just before ordering: Duffel offers go stale and RE-PRICE, so
+        we pay the current price. Returns (amount, currency, passenger_ids). Expired -> raises."""
+        try:
+            resp = await self._client.get(f"/air/offers/{offer.id}", headers=self._headers)
+        except httpx.HTTPError as e:
+            raise DuffelError(f"Duffel offer refresh failed: {type(e).__name__}") from e
+        if resp.status_code in (404, 410):
+            raise DuffelOfferExpired("offer no longer available")
+        if resp.status_code in (401, 403):
+            raise AuthError("Duffel rejected the token")
+        if resp.status_code >= 400:
+            raise DuffelError(f"Duffel offer refresh returned HTTP {resp.status_code}")
+        data = (resp.json() or {}).get("data") or {}
+        amount = data.get("total_amount") or offer.total_amount
+        currency = data.get("total_currency") or offer.total_currency
+        ids = tuple(p.get("id", "") for p in (data.get("passengers") or []) if p.get("id"))
+        return amount, currency, (ids or offer.passenger_ids)
+
+    def _order_error(self, resp: httpx.Response) -> DuffelError:
+        """Log the REAL Duffel error (status + type + code + title; NO token, no PII) and map it
+        to a specific exception so the user gets the right next step."""
+        try:
+            errors = (resp.json() or {}).get("errors") or []
+        except ValueError:
+            errors = []
+        err = errors[0] if errors else {}
+        code = (err.get("code") or "").lower()
+        etype = (err.get("type") or "").lower()
+        pointer = ((err.get("source") or {}).get("pointer") or "").lower()
+        title = err.get("title") or ""
+        log.warning(
+            "duffel order rejected: status=%s type=%s code=%s title=%s pointer=%s",
+            resp.status_code, etype, code, title, pointer,
+        )  # fmt: skip
+        blob = f"{code} {pointer} {title.lower()}"
+        if resp.status_code in (404, 410) or "no_longer_available" in code or "not_found" in code:
+            return DuffelOfferExpired("offer expired")
+        if any(k in blob for k in ("price", "amount", "total_amount")):
+            return DuffelPriceChanged("offer price changed")
+        if etype == "validation_error":
+            return DuffelOrderInvalid(f"validation error: {code or 'unknown'}")
+        return DuffelError(f"Duffel order returned HTTP {resp.status_code}")
+
+    async def create_order(
+        self, offer: DuffelOffer, *, confirm_real_money: bool = False
+    ) -> DuffelOrder:
+        """Create a flight order for a parsed offer.
+
+        TEST mode spends no real money. A LIVE order is refused unless BOTH the token is live with
+        ``duffel_live_enabled`` (checked on construction) AND ``confirm_real_money=True`` here — two
+        independent gates, so a paid order is impossible by default.
+        """
+        if not self._is_test and not confirm_real_money:
+            # Second gate: never place a real-money order without an explicit confirmation.
+            raise DuffelError(
+                "refusing a live Duffel order without an explicit real-money confirmation"
+            )
+        if not offer.id:
+            raise DuffelError("offer has no id; re-search before ordering")
+        # Re-fetch the offer so we pay the CURRENT price (offers re-price) and detect expiry early.
+        amount, currency, passenger_ids = await self._refresh_offer(offer)
+        try:
+            resp = await self._client.post(
+                "/air/orders",
+                json=self._order_body(offer, amount, currency, passenger_ids),
+                headers=self._headers,
+            )
+        except httpx.HTTPError as e:
+            raise DuffelError(f"Duffel order failed: {type(e).__name__}") from e
+        if resp.status_code in (401, 403):
+            raise AuthError("Duffel rejected the token")
+        if resp.status_code >= 400:
+            raise self._order_error(resp)
+        try:
+            data = (resp.json() or {}).get("data") or {}
+        except ValueError as e:
+            raise DuffelError("Duffel returned non-JSON") from e
+        ref = data.get("booking_reference") or ""
+        if not ref:
+            raise DuffelError("Duffel order has no booking_reference")
+        return DuffelOrder(
+            id=data.get("id", ""),
+            ref=ref,
+            total_amount=data.get("total_amount") or amount,
+            total_currency=data.get("total_currency") or currency,
+            passengers=offer.passengers,
+            live_mode=bool(data.get("live_mode")),
+        )
 
     # --- SiteAdapter interface ---
     async def check_session(self) -> bool:

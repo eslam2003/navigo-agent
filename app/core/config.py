@@ -142,14 +142,18 @@ class Settings(BaseSettings):
     browser_use_task_max_steps: int = 6  # per single task (login / list slots / book)
     browser_use_task_timeout_seconds: float = 180.0
 
-    # Duffel flights (Stage 3: SEARCH + DISPLAY only; no booking yet — see
+    # Duffel flights (Stage 4: SEARCH + DISPLAY + TEST-mode order — see
     # docs/duffel-integration-plan.md). TEST MODE ONLY: the token MUST start with "duffel_test_".
-    # Live mode is deliberately not wired; a live token is rejected by the adapter. Never log it.
+    # A live (duffel_live_) token is refused on construction unless duffel_live_enabled is True,
+    # and a live order additionally needs an explicit real-money confirmation. Never log the token.
     duffel_test_token: SecretStr | None = None
     duffel_base_url: str = "https://api.duffel.com"
     duffel_version: str = "v2"
     duffel_timeout_seconds: float = 30.0
     duffel_max_offers_shown: int = 5
+    # HARD live gate: default False -> a paid (live) order is impossible. Only the owner flips this,
+    # and even then a live order still needs a second explicit "real money" confirmation in code.
+    duffel_live_enabled: bool = False
 
 
 @lru_cache

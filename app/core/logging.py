@@ -8,6 +8,8 @@ _PATTERNS = [
     re.compile(r"\d{6,12}:[A-Za-z0-9_-]{30,}"),
     re.compile(r"AIza[0-9A-Za-z_-]{30,}"),
     re.compile(r"AQ\.[0-9A-Za-z_-]{30,}"),
+    # Duffel API tokens (test or live) — masked even if they appear bare, not just after "Bearer".
+    re.compile(r"duffel_(?:test|live)_[A-Za-z0-9_-]{10,}"),
     re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._-]{16,}"),
     re.compile(r"(?i)(x-goog-api-key['\"]?\s*[:=]\s*['\"]?)[^'\"\s,}]+"),
     # credentials inside connection URLs: redis://:pw@host, postgresql://user:pw@host

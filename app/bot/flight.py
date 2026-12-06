@@ -1,19 +1,22 @@
-"""Flight search assistant (Duffel TEST mode) — SEARCH + DISPLAY only, no booking.
+"""Flight assistant (Duffel TEST mode) — SEARCH + DISPLAY offers, then a TEST-mode order.
 
 Telegram-facing logic for /flight and natural-language flight searches. Button/menu steps are
 handled deterministically (no LLM); free text is parsed deterministically here too (city map +
-the shared date parser). It talks to a `Notifier` and an injected async `searcher`, so it is unit-
-testable offline without Telegram or HTTP.
+the shared date parser). It talks to a `Notifier` and injected async `searcher`/`orderer`, so it is
+unit-testable offline without Telegram or HTTP.
 
-Booking is NOT part of this: it only searches offers and shows them. See
-docs/duffel-integration-plan.md.
+Booking (Stage 4): after showing offers, each offer carries a [احجز] button. Pressing it selects
+THAT offer (no re-asking which service), shows the details + fixed dummy passenger + a clear test-
+mode note, and a confirm button creates a Duffel TEST order and shows the booking reference. It is
+idempotent (a second confirm returns the same reference). Live/paid orders are impossible by default
+(guarded in the adapter). See docs/duffel-integration-plan.md.
 """
 
 import logging
 import re
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -23,6 +26,10 @@ from app.adapters.duffel_adapter import (
     DuffelError,
     DuffelNotConfigured,
     DuffelOffer,
+    DuffelOfferExpired,
+    DuffelOrder,
+    DuffelOrderInvalid,
+    DuffelPriceChanged,
     FlightQuery,
 )
 from app.agent.when import normalize, parse_when
@@ -66,8 +73,12 @@ _COMMON = [
     ("IST", "اسطنبول", "Istanbul"),
 ]
 # Is this message about flights at all (routing)? Keep it specific so it never steals booking text.
+# Besides these keywords, a message naming TWO known airports is treated as a flight route below
+# (the mock services — passport/visa/dental — never involve a city pair).
 _FLIGHT = re.compile(
-    r"(رحلة|رحله|طيران|تذكرة طيران|تذكره طيران|فلايت|flight|airfare|\bfly\b)", re.I
+    r"(رحلة|رحله|طيران|طيارة|طياره|تذكرة طيران|تذكره طيران|تذكرة طيارة|فلايت"
+    r"|flight|airfare|air ?ticket|\bplane\b|\bfly\b)",
+    re.I,
 )
 _PAX = re.compile(
     r"(?:(\d+)\s*(?:راكب|ركاب|افراد|أفراد|فرد|اشخاص|أشخاص|شخص|passengers?|people|persons?|pax|adults?))"
@@ -77,7 +88,9 @@ _PAX = re.compile(
 
 
 def is_flight(text: str) -> bool:
-    return bool(_FLIGHT.search(text))
+    norm = normalize(text)
+    # A flight keyword, OR a route between two distinct known airports (strong flight signal).
+    return bool(_FLIGHT.search(norm)) or len(_scan_places(norm)) >= 2
 
 
 def resolve_place(token: str) -> str | None:
@@ -131,11 +144,30 @@ class FlightDraft:
     awaiting: str | None = None  # "origin" | "destination" | "date" when we asked the user to type
 
 
+@dataclass
+class FlightResults:
+    """The offers shown to a user, kept so an [احجز] button can select one to book."""
+
+    gen: int  # generation token: ties a result message's buttons to THIS search, not a later one
+    origin: str
+    destination: str
+    departure_date: date
+    passengers: int
+    offers: list[DuffelOffer]
+    created_at: float
+    booked: dict[str, DuffelOrder] = field(default_factory=dict)  # offer.id -> created order
+
+
+# Shown offers stay bookable for this long (same as the conversation window).
+_RESULTS_TTL_SECONDS = 30 * 60
+
+
 class FlightAssistant:
     def __init__(
         self,
         notifier: Notifier,
         searcher: Callable[[FlightQuery], Awaitable[list[DuffelOffer]]] | None = None,
+        orderer: Callable[[DuffelOffer], Awaitable[DuffelOrder]] | None = None,
         *,
         timezone: str | None = None,
         max_offers: int | None = None,
@@ -144,12 +176,17 @@ class FlightAssistant:
         s = get_settings()
         self.notifier = notifier
         self.searcher = searcher or _default_searcher
+        self.orderer = orderer or _default_orderer
         self.tz = ZoneInfo(timezone or s.reminder_timezone)
         self.max_offers = max_offers if max_offers is not None else s.duffel_max_offers_shown
         self.clock = clock
         self._drafts: dict[int, FlightDraft] = {}
+        self._results: dict[int, FlightResults] = {}
+        self._result_seq = 0  # ever-increasing; each search gets a fresh generation token
 
     def is_active(self, user_id: int) -> bool:
+        # Only true while a search is being built (so free text is routed here). Shown results are
+        # button-driven, so they do NOT capture free text — that avoids colliding with other flows.
         return user_id in self._drafts
 
     def _today(self) -> date:
@@ -216,6 +253,17 @@ class FlightAssistant:
             self._drafts.pop(user_id, None)
             await self.notifier.send(chat_id, t(lang, "flight_cancelled"))
             return
+        # --- booking (Stage 4): act on an already-shown offer, not the search wizard ---
+        # data is fl:book:<gen>:<idx> or fl:confirm:<gen>:<idx>
+        if field == "book":
+            await self._review_offer(user_id, chat_id, lang, parts[2:])
+            return
+        if field == "confirm":
+            await self._confirm_order(user_id, chat_id, lang, parts[2:])
+            return
+        if field == "bookcancel":
+            await self.notifier.send(chat_id, t(lang, "flight_book_cancelled"))
+            return
         draft = self._drafts.setdefault(user_id, FlightDraft())
         if field in ("o", "d"):
             target = "origin" if field == "o" else "destination"
@@ -236,6 +284,7 @@ class FlightAssistant:
 
     async def delete_user(self, user_id: int) -> None:
         self._drafts.pop(user_id, None)
+        self._results.pop(user_id, None)
 
     # --- wizard ---
     async def _advance(self, user_id: int, chat_id: int, lang: str) -> None:
@@ -324,10 +373,28 @@ class FlightAssistant:
                 ),
             )
             return
-        await self._send_offers(chat_id, lang, draft, offers[: self.max_offers], date_txt)
+        shown = offers[: self.max_offers]
+        assert draft.origin and draft.destination and draft.departure_date
+        self._result_seq += 1
+        self._results[user_id] = FlightResults(
+            gen=self._result_seq,
+            origin=draft.origin,
+            destination=draft.destination,
+            departure_date=draft.departure_date,
+            passengers=draft.passengers or 1,
+            offers=shown,
+            created_at=self.clock(),
+        )
+        await self._send_offers(user_id, chat_id, lang, draft, shown, date_txt)
 
     async def _send_offers(
-        self, chat_id: int, lang: str, draft: FlightDraft, offers: list[DuffelOffer], date_txt: str
+        self,
+        user_id: int,
+        chat_id: int,
+        lang: str,
+        draft: FlightDraft,
+        offers: list[DuffelOffer],
+        date_txt: str,
     ) -> None:
         pax = draft.passengers or 1
         pax_txt = t(lang, "flight_pax_one") if pax == 1 else t(lang, "flight_pax_many", n=pax)
@@ -345,7 +412,122 @@ class FlightAssistant:
             lines.append(t(lang, "flight_offer", **_offer_fields(o, n, lang)))
         lines.append("")
         lines.append(t(lang, "flight_note_test"))
-        await self.notifier.send(chat_id, "\n".join(lines))
+        # One [احجز N] button per offer: pressing it selects THAT offer for a test booking.
+        # The generation token (gen) ties these buttons to THIS result, so an old message's button
+        # can never index into a newer search's offers.
+        gen = self._results[user_id].gen
+        rows: Buttons = [
+            [(t(lang, "btn_flight_book", n=i + 1), f"fl:book:{gen}:{i}")]
+            for i in range(len(offers))
+        ]
+        await self.notifier.send(chat_id, "\n".join(lines), rows)
+
+    # --- booking (Stage 4): TEST-mode order, reusing the confirm-button pattern ---
+    def _live_results(self, user_id: int) -> FlightResults | None:
+        res = self._results.get(user_id)
+        if res is None:
+            return None
+        if self.clock() - res.created_at > _RESULTS_TTL_SECONDS:
+            self._results.pop(user_id, None)
+            return None
+        return res
+
+    def _pick_offer(
+        self, user_id: int, parts: list[str]
+    ) -> tuple[FlightResults, DuffelOffer, int] | None:
+        res = self._live_results(user_id)
+        if res is None or len(parts) != 2:
+            return None
+        try:
+            gen, idx = int(parts[0]), int(parts[1])
+        except ValueError:
+            return None
+        if gen != res.gen:  # a button from an older search message
+            return None
+        try:
+            return res, res.offers[idx], idx
+        except IndexError:
+            return None
+
+    async def _review_offer(self, user_id: int, chat_id: int, lang: str, parts: list[str]) -> None:
+        picked = self._pick_offer(user_id, parts)
+        if picked is None:
+            await self.notifier.send(chat_id, t(lang, "flight_book_expired"))
+            return
+        res, offer, idx = picked
+        if offer.id in res.booked:  # already booked: just re-show the reference (idempotent)
+            await self.notifier.send(
+                chat_id, t(lang, "flight_already_booked", ref=res.booked[offer.id].ref)
+            )
+            return
+        fields = _offer_fields(offer, idx + 1, lang)
+        pax = res.passengers
+        pax_txt = t(lang, "flight_pax_one") if pax == 1 else t(lang, "flight_pax_many", n=pax)
+        text = t(
+            lang,
+            "flight_book_review",
+            airline=fields["airline"],
+            origin=offer.origin,
+            dest=offer.destination,
+            dep_date=fields["dep_date"],
+            dep_time=fields["dep_time"],
+            arr_time=fields["arr_time"],
+            info=fields["info"],
+            price=fields["price"],
+            cur=offer.total_currency,
+            pax=pax_txt,
+        )
+        rows: Buttons = [
+            [(t(lang, "btn_flight_confirm"), f"fl:confirm:{res.gen}:{idx}")],
+            [(t(lang, "btn_flight_book_cancel"), "fl:bookcancel")],
+        ]
+        await self.notifier.send(chat_id, text, rows)
+
+    async def _confirm_order(self, user_id: int, chat_id: int, lang: str, parts: list[str]) -> None:
+        picked = self._pick_offer(user_id, parts)
+        if picked is None:
+            await self.notifier.send(chat_id, t(lang, "flight_book_expired"))
+            return
+        res, offer, _ = picked
+        if offer.id in res.booked:  # double-press / replay: one order only
+            await self.notifier.send(
+                chat_id, t(lang, "flight_already_booked", ref=res.booked[offer.id].ref)
+            )
+            return
+        audit("flight_order", user=user_id, origin=offer.origin, dest=offer.destination,
+              pax=res.passengers)  # fmt: skip
+        await self.notifier.send(chat_id, t(lang, "flight_booking"))
+        try:
+            order = await self.orderer(offer)
+        except DuffelNotConfigured:
+            await self.notifier.send(chat_id, t(lang, "flight_no_token"))
+            return
+        except DuffelOfferExpired:
+            await self.notifier.send(chat_id, t(lang, "flight_offer_expired"))
+            return
+        except DuffelPriceChanged:
+            await self.notifier.send(chat_id, t(lang, "flight_price_changed"))
+            return
+        except DuffelOrderInvalid:
+            # A bug in what WE sent (not the user's fault); the adapter already logged the detail.
+            log.warning("duffel order payload rejected for user=%s", user_id)
+            await self.notifier.send(chat_id, t(lang, "flight_order_invalid"))
+            return
+        except (DuffelError, AuthError):
+            # The adapter logs the real status/code; keep the user message generic.
+            log.warning("duffel order failed for user=%s", user_id)
+            await self.notifier.send(chat_id, t(lang, "flight_order_error"))
+            return
+        except Exception:
+            log.exception("unexpected duffel order error for user=%s", user_id)
+            await self.notifier.send(chat_id, t(lang, "flight_order_error"))
+            return
+        res.booked[offer.id] = order
+        audit("flight_order_done", user=user_id, ref=order.ref)
+        await self.notifier.send(
+            chat_id,
+            t(lang, "flight_booked", ref=order.ref, origin=offer.origin, dest=offer.destination),
+        )
 
 
 # --- formatting helpers ---
@@ -386,5 +568,14 @@ async def _default_searcher(query: FlightQuery) -> list[DuffelOffer]:
     adapter = DuffelAdapter(query)
     try:
         return await adapter.search(query)
+    finally:
+        await adapter.close()
+
+
+async def _default_orderer(offer: DuffelOffer) -> DuffelOrder:
+    """Real Duffel order (TEST mode). confirm_real_money stays False -> no paid orders."""
+    adapter = DuffelAdapter()
+    try:
+        return await adapter.create_order(offer)
     finally:
         await adapter.close()
