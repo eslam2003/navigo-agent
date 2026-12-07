@@ -74,11 +74,62 @@ _FILLER = re.compile(
     re.I,
 )
 
+# Relative-location markers: everything from the marker on is a landmark, not the area name
+# ("زهراء المعادي بجوار كارفور المعادي" -> "زهراء المعادي").
+_LANDMARK = re.compile(
+    r"(بجوار|جوار|بجانب|جنب|قرب|بالقرب\s*من|قريب\s*من|امام|أمام|خلف|ورا|وراء|"
+    r"next\s*to|near|beside|behind|opposite|in\s*front\s*of)",
+    re.I,
+)
+
+# Famous neighborhoods -> the big city Nominatim certainly knows. Last-resort geocode fallback so a
+# detailed Egyptian address still lands on a point close to what the user meant.
+_CITY_HINTS: tuple[tuple[str, str], ...] = (
+    (
+        r"معادي|زهراء\s*المعادي|التجمع|القاهرة\s*الجديدة|مدينتي|الرحاب|مصر\s*الجديدة|"
+        r"مدينة\s*نصر|المهندسين|الدقي|الزمالك|وسط\s*البلد|حلوان|المعصرة|maadi|cairo",
+        "القاهرة",
+    ),
+    (r"الشيخ\s*زايد|اكتوبر|أكتوبر|الهرم|فيصل|الجيزة|giza|october", "الجيزة"),
+    (r"سموحة|سيدي\s*جابر|العجمي|المنتزه|الاسكندرية|الإسكندرية|alexandria", "الإسكندرية"),
+)
+_CITY_RES = tuple((re.compile(p, re.I), city) for p, city in _CITY_HINTS)
+
+# A short message that only cancels the in-progress restaurant flow.
+_CANCEL = re.compile(
+    r"^\s*(الغاء|إلغاء|الغ|كنسل|بطّل|بطل|سيبك|cancel|stop|nvm|never\s*mind)\s*$", re.I
+)
+
 _RESULTS_TTL_SECONDS = 30 * 60
 
 
 def is_restaurant(text: str) -> bool:
     return bool(_RESTAURANT.search(text))
+
+
+def _is_cancel(text: str) -> bool:
+    return bool(_CANCEL.match(text))
+
+
+def _area_candidates(area: str) -> list[str]:
+    """Progressively simpler geocode candidates: the area as given, then with any landmark clause
+    stripped, then the big city it belongs to. Tried in order until one resolves."""
+    area = re.sub(r"\s+", " ", area).strip()
+    out: list[str] = []
+
+    def add(candidate: str) -> None:
+        candidate = candidate.strip(" ،,")
+        if candidate and candidate not in out:
+            out.append(candidate)
+
+    if area:
+        add(area)
+        add(_LANDMARK.split(area, maxsplit=1)[0])  # drop "... بجوار <landmark>"
+    for rx, city in _CITY_RES:
+        if rx.search(area):
+            add(city)
+            break
+    return out
 
 
 def _cuisine(text: str) -> str | None:
@@ -159,11 +210,23 @@ class RestaurantAssistant:
         if user_id in self._pending_reminder:
             await self._set_reminder(user_id, chat_id, lang, text)
             return
-        pending = self._awaiting_location.pop(user_id, None)
+        pending = self._awaiting_location.get(user_id)
         if pending is not None:
-            # The user typed a city instead of sharing a location: it is the area to geocode.
+            if _is_cancel(text):
+                self._awaiting_location.pop(user_id, None)
+                await self.notifier.send(chat_id, t(lang, "rest_cancelled"))
+                return
+            # A brand-new restaurant request (names restaurants or a cuisine) is re-parsed from
+            # scratch, so the user can switch cuisine or area mid-flow.
+            if is_restaurant(text) or _cuisine(text) is not None:
+                self._awaiting_location.pop(user_id, None)
+                await self.start(user_id, chat_id, lang, text)
+                return
+            # Otherwise the whole message is the location/area we asked for.
+            self._awaiting_location.pop(user_id, None)
+            area = _extract_area(text) or text.strip()
             await self._run_search(
-                user_id, chat_id, lang, OsmQuery(area=text.strip(), cuisine=pending.cuisine)
+                user_id, chat_id, lang, OsmQuery(area=area, cuisine=pending.cuisine)
             )
             return
         await self.start(user_id, chat_id, lang, text)
@@ -255,6 +318,27 @@ class RestaurantAssistant:
                 await asyncio.sleep(4)  # the indicator expires after ~5s, so refresh it
                 await self._typing(chat_id)
 
+    def _rearm(self, user_id: int, query: OsmQuery) -> None:
+        """Keep the user in the restaurant flow: their next message is taken as a new area to try,
+        so a transient failure or a too-narrow place never drops them back to the generic bot."""
+        self._awaiting_location[user_id] = _Pending(query.cuisine)
+
+    async def _resolve_search(self, query: OsmQuery) -> list[Restaurant]:
+        """Run the search, geocoding progressively simpler candidates (landmark-stripped, then the
+        big city) when the exact place can't be resolved. Only geocode misses trigger the fallback;
+        busy/unreachable errors propagate so we don't hammer every candidate."""
+        if query.has_point:
+            return await self.searcher(query)
+        last_geo: OsmGeocodeError | None = None
+        for area in _area_candidates(query.area):
+            try:
+                return await self.searcher(
+                    OsmQuery(area=area, cuisine=query.cuisine, radius_m=query.radius_m)
+                )
+            except OsmGeocodeError as e:
+                last_geo = e
+        raise last_geo or OsmGeocodeError(f"no match for area: {query.area!r}")
+
     async def _run_search(self, user_id: int, chat_id: int, lang: str, query: OsmQuery) -> None:
         # Immediate feedback: the free Overpass server can be slow, so warn up front and keep the
         # typing indicator going until the search returns.
@@ -263,23 +347,28 @@ class RestaurantAssistant:
         audit("restaurant_search", user=user_id)
         typing = asyncio.ensure_future(self._typing_loop(chat_id))
         try:
-            results = await self.searcher(query)
+            results = await self._resolve_search(query)
         except OsmGeocodeError:
+            self._rearm(user_id, query)
             await self.notifier.send(chat_id, t(lang, "rest_geocode_fail"))
             return
         except OsmUnreachable as e:
             log.warning("osm unreachable for user=%s: %s: %s", user_id, type(e).__name__, e)
+            self._rearm(user_id, query)
             await self.notifier.send(chat_id, t(lang, "rest_unreachable"))
             return
         except OsmRateLimited:
+            self._rearm(user_id, query)
             await self.notifier.send(chat_id, t(lang, "rest_busy"))
             return
         except OsmError as e:
             log.warning("osm search failed for user=%s: %s: %s", user_id, type(e).__name__, e)
+            self._rearm(user_id, query)
             await self.notifier.send(chat_id, t(lang, "rest_error"))
             return
         except Exception:
             log.exception("unexpected osm error for user=%s", user_id)
+            self._rearm(user_id, query)
             await self.notifier.send(chat_id, t(lang, "rest_error"))
             return
         finally:
@@ -287,8 +376,10 @@ class RestaurantAssistant:
             with contextlib.suppress(asyncio.CancelledError):
                 await typing
         if not results:
+            self._rearm(user_id, query)
             await self.notifier.send(chat_id, t(lang, "rest_no_results"))
             return
+        self._awaiting_location.pop(user_id, None)  # got results -> leave the follow-up state
         self._result_seq += 1
         self._results[user_id] = RestResults(
             gen=self._result_seq, restaurants=results, created_at=self.clock()

@@ -176,6 +176,7 @@ services:
       # OSM_OVERPASS_URL is overridable from .env (default: the public server); never point it at
       # anything that requires bypassing bot protection. A descriptive User-Agent is OSM policy.
       OSM_OVERPASS_URL: ${OSM_OVERPASS_URL:-https://overpass-api.de/api/interpreter}
+      OSM_OVERPASS_FALLBACK_URL: ${OSM_OVERPASS_FALLBACK_URL:-https://maps.mail.ru/osm/tools/overpass/api/interpreter}
       OSM_NOMINATIM_URL: ${OSM_NOMINATIM_URL:-https://nominatim.openstreetmap.org}
       OSM_USER_AGENT: ${OSM_USER_AGENT:-NaviGo-Bot/1.0 (portfolio project; restaurant discovery)}
     volumes:

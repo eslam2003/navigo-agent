@@ -135,6 +135,7 @@ class OsmAdapter:
         self,
         *,
         overpass_url: str | None = None,
+        overpass_fallback_url: str | None = None,
         nominatim_url: str | None = None,
         user_agent: str | None = None,
         language: str | None = None,
@@ -142,7 +143,15 @@ class OsmAdapter:
         client: httpx.AsyncClient | None = None,
     ):
         s = get_settings()
-        self._overpass_url = overpass_url or s.osm_overpass_url
+        primary = overpass_url or s.osm_overpass_url
+        # Primary first, then the configured fallback. Deduped, order preserved. The fallback is
+        # only consulted when the primary is busy/unreachable (never on a real 4xx or empty result).
+        urls = [primary]
+        fb = overpass_fallback_url
+        fallback = (fb if fb is not None else s.osm_overpass_fallback_url).strip()
+        if fallback and fallback != primary:
+            urls.append(fallback)
+        self._overpass_urls = urls
         self._nominatim_url = (nominatim_url or s.osm_nominatim_url).rstrip("/")
         # A descriptive User-Agent is required by the Nominatim policy (and polite for Overpass).
         # It names the app only — no personal data.
@@ -198,26 +207,37 @@ class OsmAdapter:
                 return []
             lat, lon = await self.geocode(query.area.strip())
         ql = self._overpass_ql(lat, lon, query.radius_m, query.cuisine)
-        try:
-            resp = await self._client.post(
-                self._overpass_url, data={"data": ql}, headers=self._headers()
-            )
-        except httpx.ConnectError as e:
-            raise OsmUnreachable(f"cannot reach Overpass: {type(e).__name__}") from e
-        except httpx.TimeoutException as e:
-            raise OsmRateLimited("Overpass timed out (busy)") from e
-        except httpx.HTTPError as e:
-            raise OsmError(f"Overpass request failed: {type(e).__name__}") from e
-        if resp.status_code in _BUSY_STATUSES:  # 502/503/504 "at capacity", or 429 rate limit
-            raise OsmRateLimited(f"Overpass busy (HTTP {resp.status_code})")
-        if resp.status_code >= 400:
-            log.warning("overpass error: status=%s", resp.status_code)
-            raise OsmError(f"Overpass returned HTTP {resp.status_code}")
-        try:
-            data = resp.json()
-        except ValueError as e:
-            raise OsmError("Overpass returned non-JSON") from e
+        data = await self._overpass_post(ql)
         return parse_restaurants(data)[: self._max_results]
+
+    async def _overpass_post(self, ql: str) -> dict:
+        """POST a QL query, trying each configured Overpass instance in turn. A busy/unreachable
+        primary (429/5xx/timeout/connect error) falls over to the next URL; a real 4xx or bad JSON
+        fails immediately (it would fail the same way everywhere)."""
+        last_busy: OsmError | None = None
+        for i, url in enumerate(self._overpass_urls):
+            try:
+                resp = await self._client.post(url, data={"data": ql}, headers=self._headers())
+            except httpx.ConnectError as e:
+                last_busy = OsmUnreachable(f"cannot reach Overpass: {type(e).__name__}")
+            except httpx.TimeoutException:
+                last_busy = OsmRateLimited("Overpass timed out (busy)")
+            except httpx.HTTPError as e:
+                raise OsmError(f"Overpass request failed: {type(e).__name__}") from e
+            else:
+                if resp.status_code in _BUSY_STATUSES:  # "at capacity" (5xx) or rate limit (429)
+                    last_busy = OsmRateLimited(f"Overpass busy (HTTP {resp.status_code})")
+                elif resp.status_code >= 400:
+                    log.warning("overpass error: status=%s", resp.status_code)
+                    raise OsmError(f"Overpass returned HTTP {resp.status_code}")
+                else:
+                    try:
+                        return resp.json()
+                    except ValueError as e:
+                        raise OsmError("Overpass returned non-JSON") from e
+            if i + 1 < len(self._overpass_urls):
+                log.warning("overpass instance busy, trying fallback: %s", last_busy)
+        raise last_busy or OsmError("no Overpass instance configured")
 
     async def check_session(self) -> bool:
         """Cheap liveness probe: geocode a well-known city. Keyless, so this just checks reach."""

@@ -23,6 +23,7 @@ from app.adapters.osm_adapter import (
 from app.agent.reminders import ReminderStore
 from app.bot.restaurants import (
     RestaurantAssistant,
+    _area_candidates,
     _cuisine,
     _extract_area,
     is_restaurant,
@@ -171,6 +172,66 @@ async def test_adapter_connect_error_maps_to_unreachable():
     await a.close()
 
 
+_FALLBACK = "https://mirror.example/api/interpreter"
+
+
+async def test_adapter_fails_over_to_fallback_when_primary_busy():
+    hosts = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        if request.url.host == "overpass-api.de":  # primary at capacity
+            return httpx.Response(502)
+        return httpx.Response(200, json=_overpass_elements())  # fallback answers
+
+    a = OsmAdapter(overpass_url=_OFFICIAL, overpass_fallback_url=_FALLBACK, client=_client(handler))
+    out = await a.search(OsmQuery(latitude=1.0, longitude=2.0))
+    await a.close()
+    assert hosts == ["overpass-api.de", "mirror.example"]  # tried primary, then fell over
+    assert len(out) == 1 and out[0].name == "A"
+
+
+async def test_adapter_fails_over_on_timeout():
+    hosts = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        if request.url.host == "overpass-api.de":
+            raise httpx.ReadTimeout("slow", request=request)
+        return httpx.Response(200, json=_overpass_elements())
+
+    a = OsmAdapter(overpass_url=_OFFICIAL, overpass_fallback_url=_FALLBACK, client=_client(handler))
+    out = await a.search(OsmQuery(latitude=1.0, longitude=2.0))
+    await a.close()
+    assert hosts == ["overpass-api.de", "mirror.example"]
+    assert len(out) == 1
+
+
+async def test_adapter_both_instances_busy_raises_busy():
+    a = OsmAdapter(
+        overpass_url=_OFFICIAL,
+        overpass_fallback_url=_FALLBACK,
+        client=_client(lambda r: httpx.Response(503)),
+    )
+    with pytest.raises(OsmRateLimited):  # both busy -> still "busy", not the vague error
+        await a.search(OsmQuery(latitude=1.0, longitude=2.0))
+    await a.close()
+
+
+async def test_adapter_does_not_fail_over_on_real_4xx():
+    hosts = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        return httpx.Response(400)  # a real client error: identical everywhere, no point retrying
+
+    a = OsmAdapter(overpass_url=_OFFICIAL, overpass_fallback_url=_FALLBACK, client=_client(handler))
+    with pytest.raises(OsmError):
+        await a.search(OsmQuery(latitude=1.0, longitude=2.0))
+    await a.close()
+    assert hosts == ["overpass-api.de"]  # did not touch the fallback
+
+
 # ----------------------------------------------------------------- NL helpers
 def test_is_restaurant():
     assert is_restaurant("مطاعم إيطالي في دبي")
@@ -191,6 +252,23 @@ def test_extract_area():
     assert _extract_area("مطاعم إيطالي في دبي") == "دبي"
     assert _extract_area("مطاعم في القاهرة") == "القاهرة"
     assert _extract_area("italian restaurants in Dubai") == "Dubai"
+
+
+def test_area_candidates_strips_landmark_and_falls_back_to_city():
+    # A detailed Egyptian area: try it as-is, then without the landmark, then the big city.
+    cands = _area_candidates("زهراء المعادي بجوار كارفور المعادي")
+    assert cands[0] == "زهراء المعادي بجوار كارفور المعادي"
+    assert "زهراء المعادي" in cands
+    assert cands[-1] == "القاهرة"  # last-resort city fallback
+
+
+def test_area_candidates_adds_city_for_known_neighborhood():
+    assert _area_candidates("التجمع الخامس")[-1] == "القاهرة"
+    assert _area_candidates("سموحة")[-1] == "الإسكندرية"
+
+
+def test_area_candidates_plain_city_is_single():
+    assert _area_candidates("دبي") == ["دبي"]  # unknown-to-hints city: no extra candidates
 
 
 # ----------------------------------------------------------------- assistant
@@ -356,6 +434,75 @@ async def test_no_results_and_geocode_fail_messages():
     fa2 = RestaurantAssistant(ReminderStore(), n, miss, clock=_clock)
     await fa2.handle_text(1, 10, "ar", "مطاعم في بلد مش موجودة")
     assert t("ar", "rest_geocode_fail") in n.texts
+
+
+async def test_geocode_fallback_retries_simpler_area():
+    n = FakeNotifier()
+    tried = []
+
+    async def searcher(q):
+        tried.append(q.area)
+        if q.area != "القاهرة":  # the detailed area can't be geocoded...
+            raise OsmGeocodeError("no match")
+        return [_REST]  # ...but the big-city fallback resolves
+
+    fa = RestaurantAssistant(ReminderStore(), n, searcher, clock=_clock)
+    await fa.handle_text(1, 10, "ar", "مطاعم في التجمع الخامس")
+    assert tried == ["التجمع الخامس", "القاهرة"]  # progressively simplified
+    assert "Trattoria Napoli" in "\n".join(n.texts)  # results shown from the fallback
+
+
+async def test_stays_in_restaurant_flow_after_geocode_fail():
+    # Issue: after a failed lookup, a follow-up area must NOT drop to the generic bot.
+    n = FakeNotifier()
+    calls = []
+
+    async def searcher(q):
+        calls.append(q.area)
+        if q.area == "التجمع الخامس":
+            return [_REST]  # the second, plain-area message succeeds
+        raise OsmGeocodeError("no match")  # the first attempt fails to geocode
+
+    fa = RestaurantAssistant(ReminderStore(), n, searcher, clock=_clock)
+    await fa.handle_text(1, 10, "ar", "مطاعم في مكان غريب جدا")
+    assert t("ar", "rest_geocode_fail") in n.texts
+    assert fa.is_active(1)  # still owns the next message
+    # The user now types just an area (no "restaurant" word): it stays in the flow and searches.
+    await fa.handle_text(1, 10, "ar", "التجمع الخامس")
+    assert "التجمع الخامس" in calls
+    assert "Trattoria Napoli" in "\n".join(n.texts)
+    assert not fa.is_active(1)  # results -> flow released
+
+
+async def test_new_cuisine_reparsed_while_awaiting_area():
+    n = FakeNotifier()
+    captured = {}
+
+    async def searcher(q):
+        captured["q"] = q
+        return [_REST]
+
+    fa = RestaurantAssistant(ReminderStore(), n, searcher, clock=_clock)
+    await fa.handle_text(1, 10, "ar", "مطاعم قريبة مني")  # asks for a location
+    assert fa.is_active(1)
+    # A fresh request with a cuisine is re-parsed, not treated as a raw area.
+    await fa.handle_text(1, 10, "ar", "مطاعم سي فود في الاسكندرية")
+    assert captured["q"].cuisine == "seafood"
+    assert "اسكندرية" in captured["q"].area or "سكندرية" in captured["q"].area
+
+
+async def test_cancel_exits_restaurant_flow():
+    n = FakeNotifier()
+
+    async def searcher(q):
+        raise OsmRateLimited("busy")
+
+    fa = RestaurantAssistant(ReminderStore(), n, searcher, clock=_clock)
+    await fa.handle_text(1, 10, "ar", "مطاعم في دبي")
+    assert fa.is_active(1)  # re-armed after a busy server
+    await fa.handle_text(1, 10, "ar", "إلغاء")
+    assert n.texts[-1] == t("ar", "rest_cancelled")
+    assert not fa.is_active(1)
 
 
 async def test_deliver_restaurant_reminder():

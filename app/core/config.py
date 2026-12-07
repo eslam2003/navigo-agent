@@ -159,6 +159,10 @@ class Settings(BaseSettings):
     # Both endpoints are KEYLESS (no API key, no billing, no credit card). Nominatim REQUIRES a
     # descriptive User-Agent (names the app only, no personal data). OSM has no ratings/price.
     osm_overpass_url: str = "https://overpass-api.de/api/interpreter"
+    # Secondary Overpass instance tried automatically when the primary is busy/unreachable
+    # (429/502/503/504/timeout/connect error). Both are keyless; NEVER point either at a mirror
+    # that requires bypassing bot protection. Set to "" to disable failover.
+    osm_overpass_fallback_url: str = "https://maps.mail.ru/osm/tools/overpass/api/interpreter"
     osm_nominatim_url: str = "https://nominatim.openstreetmap.org"
     osm_user_agent: str = "NaviGo-Bot/1.0 (portfolio project; restaurant discovery)"
     osm_language: str = "ar"
