@@ -100,6 +100,13 @@ _CITY_RES = tuple((re.compile(p, re.I), city) for p, city in _CITY_HINTS)
 _CANCEL = re.compile(
     r"^\s*(الغاء|إلغاء|الغ|كنسل|بطّل|بطل|سيبك|cancel|stop|nvm|never\s*mind)\s*$", re.I
 )
+# A thanks/acknowledgement ("تمام شكرا", "ok thanks") — the user is done, not naming a city. We must
+# never geocode this as a place. Matches one or more ack words (so multi-word combos count too).
+_ACK = re.compile(
+    r"^\s*(?:(?:تمام|تمم|ماشي|اوك|أوك|اوكي|حاضر|تسلم|شكرا|شكرًا|شكراً|متشكر|ميرسي|"
+    r"ok|okay|thanks|thank|you|thx|great|cool|done|no)[\s!.؟،]*)+$",
+    re.I,
+)
 
 # Questions ABOUT the already-shown results (not a new area to search). OSM carries no menus and no
 # prices, so we answer these honestly instead of geocoding the question text as if it were a place.
@@ -197,6 +204,10 @@ def is_restaurant(text: str) -> bool:
 
 def _is_cancel(text: str) -> bool:
     return bool(_CANCEL.match(text))
+
+
+def _is_ack(text: str) -> bool:
+    return bool(_ACK.match(text))
 
 
 def _area_candidates(area: str) -> list[str]:
@@ -304,6 +315,10 @@ class RestaurantAssistant:
 
     async def handle_text(self, user_id: int, chat_id: int, lang: str, text: str) -> None:
         if user_id in self._pending_reminder:
+            if _is_cancel(text) or _is_ack(text):  # "تمام شكرا" -> stop waiting for a reminder time
+                self._pending_reminder.pop(user_id, None)
+                await self.notifier.send(chat_id, t(lang, "rest_cancelled"))
+                return
             await self._set_reminder(user_id, chat_id, lang, text)
             return
 
@@ -317,7 +332,8 @@ class RestaurantAssistant:
             return
 
         if pending is not None:
-            if _is_cancel(text):
+            # A cancel or a thanks/ack ("تمام شكرا") exits the flow — never geocoded as a place.
+            if _is_cancel(text) or _is_ack(text):
                 self._awaiting_location.pop(user_id, None)
                 await self.notifier.send(chat_id, t(lang, "rest_cancelled"))
                 return
@@ -395,10 +411,16 @@ class RestaurantAssistant:
         self._pending_reminder[user_id] = (rest.name, rest.maps_url)
         await self.notifier.send(chat_id, t(lang, "rest_rem_when", name=rest.name))
 
-    async def delete_user(self, user_id: int) -> None:
+    def reset_flow(self, user_id: int) -> None:
+        """Clear all in-progress restaurant state (awaiting a location, a pending reminder time, and
+        the live result list). Called when another flow starts or on /start, /reset, /cancel, so the
+        search can't get stuck and swallow unrelated messages. Saved reminders are NOT touched."""
         self._results.pop(user_id, None)
         self._awaiting_location.pop(user_id, None)
         self._pending_reminder.pop(user_id, None)
+
+    async def delete_user(self, user_id: int) -> None:
+        self.reset_flow(user_id)
 
     async def deliver(self, event: dict) -> None:
         """Render a restaurant `reminder_due` event (bot-side consumer)."""
@@ -453,11 +475,6 @@ class RestaurantAssistant:
                 await asyncio.sleep(4)  # the indicator expires after ~5s, so refresh it
                 await self._typing(chat_id)
 
-    def _rearm(self, user_id: int, query: OsmQuery) -> None:
-        """Keep the user in the restaurant flow: their next message is taken as a new area to try,
-        so a transient failure or a too-narrow place never drops them back to the generic bot."""
-        self._awaiting_location[user_id] = _Pending(query.cuisine)
-
     async def _search_point(self, query: OsmQuery) -> tuple[list[Restaurant], bool]:
         """Search one resolved place. If a cuisine filter (maybe not an OSM tag, e.g. بروست) matches
         nothing, drop it and return all restaurants in that area, flagged so the caller can say so —
@@ -486,6 +503,9 @@ class RestaurantAssistant:
         raise last_geo or OsmGeocodeError(f"no match for area: {query.area!r}")
 
     async def _run_search(self, user_id: int, chat_id: int, lang: str, query: OsmQuery) -> None:
+        # The search is terminal: whatever happens we do NOT stay "waiting for a location", so a
+        # failure never swallows a later unrelated message (the user restarts with a new "مطاعم").
+        self._awaiting_location.pop(user_id, None)
         # Immediate feedback: the free Overpass server can be slow, so warn up front and keep the
         # typing indicator going until the search returns.
         await self.notifier.send(chat_id, t(lang, "rest_searching"))
@@ -496,26 +516,21 @@ class RestaurantAssistant:
         try:
             results, cuisine_dropped = await self._resolve_search(query)
         except OsmGeocodeError:
-            self._rearm(user_id, query)
             await self.notifier.send(chat_id, t(lang, "rest_geocode_fail"))
             return
         except OsmUnreachable as e:
             log.warning("osm unreachable for user=%s: %s: %s", user_id, type(e).__name__, e)
-            self._rearm(user_id, query)
             await self.notifier.send(chat_id, t(lang, "rest_unreachable"))
             return
         except OsmRateLimited:
-            self._rearm(user_id, query)
             await self.notifier.send(chat_id, t(lang, "rest_busy"))
             return
         except OsmError as e:
             log.warning("osm search failed for user=%s: %s: %s", user_id, type(e).__name__, e)
-            self._rearm(user_id, query)
             await self.notifier.send(chat_id, t(lang, "rest_error"))
             return
         except Exception:
             log.exception("unexpected osm error for user=%s", user_id)
-            self._rearm(user_id, query)
             await self.notifier.send(chat_id, t(lang, "rest_error"))
             return
         finally:
@@ -523,10 +538,8 @@ class RestaurantAssistant:
             with contextlib.suppress(asyncio.CancelledError):
                 await typing
         if not results:
-            self._rearm(user_id, query)
             await self.notifier.send(chat_id, t(lang, "rest_no_results"))
             return
-        self._awaiting_location.pop(user_id, None)  # got results -> leave the follow-up state
         if cuisine_dropped:  # requested cuisine isn't a map tag: we fell back to all in the area
             await self.notifier.send(chat_id, t(lang, "rest_cuisine_unavailable"))
         self._result_seq += 1

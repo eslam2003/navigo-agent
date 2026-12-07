@@ -326,6 +326,9 @@ async def test_handler_keeps_message_order_and_shows_progress(monkeypatch):
         def owns_text(self, uid, text):  # restaurant assistant routing hook
             return False
 
+        def reset_flow(self, uid):  # mutual-exclusion clear hook
+            pass
+
     flight = _NoAssistant()
     restaurants = _NoAssistant()
     await asyncio.wait_for(
@@ -391,12 +394,21 @@ async def test_flight_text_routes_to_flight_not_dialogue(monkeypatch):
         def is_active(self, uid):
             return False
 
+        def reset_flow(self, uid):
+            pass
+
         async def handle_text(self, uid, chat_id, lang, text):
             self.handled.append(text)
 
     class _NoRestaurants:
         def is_active(self, uid):
             return False
+
+        def owns_text(self, uid, text):
+            return False
+
+        def reset_flow(self, uid):
+            pass
 
     flight = FakeFlight()
     restaurants = _NoRestaurants()

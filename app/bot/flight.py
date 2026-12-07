@@ -282,9 +282,14 @@ class FlightAssistant:
             draft.passengers = max(1, min(9, int(value)))
         await self._advance(user_id, chat_id, lang)
 
-    async def delete_user(self, user_id: int) -> None:
+    def reset_flow(self, user_id: int) -> None:
+        """Clear any in-progress flight search (the wizard draft and the shown results). Called when
+        another flow starts or on /start, /reset, /cancel, so flight state can't get stuck."""
         self._drafts.pop(user_id, None)
         self._results.pop(user_id, None)
+
+    async def delete_user(self, user_id: int) -> None:
+        self.reset_flow(user_id)
 
     # --- wizard ---
     async def _advance(self, user_id: int, chat_id: int, lang: str) -> None:

@@ -138,15 +138,25 @@ class RawdahAssistant:
         await self.notifier.send(chat_id, t(lang, "rawdah_info"))
 
     async def list_reminders(self, user_id: int, chat_id: int, lang: str) -> None:
-        active = self.store.list_active(user_id, topic="rawdah")
+        # ALL the user's reminders (Rawdah + restaurant), so a reminder they set never vanishes.
+        active = self.store.list_active(user_id)
         if not active:
             await self.notifier.send(chat_id, t(lang, "rawdah_list_empty"))
             return
         lines = [t(lang, "rawdah_list_head")]
         buttons: Buttons = []
         for n, r in enumerate(active, 1):
-            desc = t(lang, "rawdah_kind_previsit" if r.kind == "previsit" else "rawdah_kind_once")
-            anchor = r.permit_at if (r.kind == "previsit" and r.permit_at) else r.fire_at
+            if r.topic == "restaurant":
+                name = (r.note or "").splitlines()[0].strip()
+                desc = t(lang, "rawdah_kind_restaurant")
+                if name:
+                    desc = f"{desc} — {name}"
+                anchor = r.fire_at
+            else:
+                desc = t(
+                    lang, "rawdah_kind_previsit" if r.kind == "previsit" else "rawdah_kind_once"
+                )
+                anchor = r.permit_at if (r.kind == "previsit" and r.permit_at) else r.fire_at
             when = fmt_when(self._local(anchor), lang)
             lines.append(t(lang, "rawdah_list_item", n=n, desc=desc, when=when))
             buttons.append([(f"{t(lang, 'btn_rawdah_cancel')} {n}", f"rem:cancel:{r.id}")])

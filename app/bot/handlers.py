@@ -99,10 +99,26 @@ async def run_with_progress(
 # ---------------------------------------------------------------------- commands
 
 
+def _clear_flows(uid: int, flight: FlightAssistant, restaurants: RestaurantAssistant) -> None:
+    """Drop every in-progress flow (flight wizard, restaurant search). Rawdah is stateless, and
+    saved reminders live in the store, so neither is touched here."""
+    flight.reset_flow(uid)
+    restaurants.reset_flow(uid)
+
+
 @router.message(CommandStart())
-async def cmd_start(message: Message, coordinator: BookingCoordinator) -> None:
-    """Professional welcome + inline service menu. Typing still works as a shortcut."""
+async def cmd_start(
+    message: Message,
+    coordinator: BookingCoordinator,
+    flight: FlightAssistant,
+    restaurants: RestaurantAssistant,
+) -> None:
+    """Professional welcome + inline service menu, and ONLY that. All prior flow state is cleared so
+    no stale prompt or search leaks in after the welcome. Typing still works as a shortcut."""
+    uid = message.from_user.id
     lang = user_lang(message, coordinator)
+    _clear_flows(uid, flight, restaurants)
+    coordinator.conversations.reset(uid)
     await coordinator.notifier.send(message.chat.id, t(lang, "welcome"), welcome_keyboard(lang))
 
 
@@ -391,18 +407,31 @@ async def on_menu_button(
 
 
 @router.message(Command("cancel"))
-async def cmd_cancel(message: Message, coordinator: BookingCoordinator) -> None:
+async def cmd_cancel(
+    message: Message,
+    coordinator: BookingCoordinator,
+    flight: FlightAssistant,
+    restaurants: RestaurantAssistant,
+) -> None:
     uid, lang = message.from_user.id, user_lang(message, coordinator)
     async with coordinator.user_lock(uid):
         n = await coordinator.cancel_all(uid)
+        _clear_flows(uid, flight, restaurants)  # also drop any in-progress flight/restaurant flow
         ctx = coordinator.conversations.get(uid)
         ctx.intent, ctx.pending, ctx.finalized = None, None, False
     await message.answer(t(lang, "cancelled" if n else "nothing_to_cancel"))
 
 
 @router.message(Command("reset"))
-async def cmd_reset(message: Message, coordinator: BookingCoordinator) -> None:
-    coordinator.conversations.reset(message.from_user.id)
+async def cmd_reset(
+    message: Message,
+    coordinator: BookingCoordinator,
+    flight: FlightAssistant,
+    restaurants: RestaurantAssistant,
+) -> None:
+    uid = message.from_user.id
+    _clear_flows(uid, flight, restaurants)  # a clean slate: no flow may survive /reset
+    coordinator.conversations.reset(uid)
     await message.answer(t(user_lang(message, coordinator), "reset"))
 
 
@@ -535,15 +564,20 @@ async def on_text(
             return
         lang = user_lang(message, coordinator, text)
 
+        # Exactly one flow owns a message. Whichever flow claims it, the OTHERS are cleared first,
+        # so a stale flight/restaurant search can never resurface later and swallow unrelated text.
+        #
         # Rawdah assistant (no Nusuk, no LLM): refuse secret data anywhere, and own any Rawdah
         # message before it can reach the booking flow / the LLM.
         if has_personal_data(text) or is_rawdah(text):
+            _clear_flows(uid, flight, restaurants)
             await rawdah.handle_text(uid, chat_id, lang, text)
             return
 
         # Flight search (Duffel TEST mode, search + display only). Owns the message when a flight
         # search is in progress, or when the text clearly asks about flights.
         if flight.is_active(uid) or is_flight(text):
+            restaurants.reset_flow(uid)
             await flight.handle_text(uid, chat_id, lang, text)
             return
 
@@ -551,6 +585,7 @@ async def on_text(
         # for a follow-up, when the text asks about restaurants, or when it's a question about a
         # still-live result list (so "لا منيو الاكل" is caught the first time, not sent to the LLM).
         if restaurants.owns_text(uid, text):
+            flight.reset_flow(uid)
             await restaurants.handle_text(uid, chat_id, lang, text)
             return
         manual = coordinator.prefs.get(uid).lang_source == "manual"

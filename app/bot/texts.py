@@ -222,8 +222,9 @@ T = {
         "rawdah_past": "الميعاد ده عدّى خلاص ⏳ اديني ميعاد في المستقبل.",
         "rawdah_too_far": "الميعاد بعيد أوي (أقصى {days} يوم). قرّبه شوية.",
         "rawdah_limit": "عندك {n} تذكيرات وده الحد الأقصى. امسح واحد الأول بـ /myrawdah.",
-        "rawdah_list_head": "🗓 تذكيرات الروضة بتاعتك:",
+        "rawdah_list_head": "🗓 تذكيراتك:",
         "rawdah_list_item": "{n}) {desc} — {when}",
+        "rawdah_kind_restaurant": "🍽️ حجز مطعم",
         "rawdah_list_empty": (
             "مفيش عندك تذكيرات للروضة دلوقتي. اكتب /rawdah تعرف إزاي تحجز، أو «فكرني ...»."
         ),
@@ -592,8 +593,9 @@ T = {
         "rawdah_past": "That time has already passed ⏳ Give me a time in the future.",
         "rawdah_too_far": "That's too far ahead (max {days} days). Pick something sooner.",
         "rawdah_limit": "You have {n} reminders, the maximum. Delete one first with /myrawdah.",
-        "rawdah_list_head": "🗓 Your Rawdah reminders:",
+        "rawdah_list_head": "🗓 Your reminders:",
         "rawdah_list_item": "{n}) {desc} — {when}",
+        "rawdah_kind_restaurant": "🍽️ restaurant booking",
         "rawdah_list_empty": (
             'No Rawdah reminders right now. Send /rawdah for how to book, or "remind me ...".'
         ),

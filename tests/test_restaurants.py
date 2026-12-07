@@ -464,6 +464,32 @@ async def test_remind_button_creates_restaurant_reminder():
     assert store.count_active(1, topic="rawdah") == 0
 
 
+async def test_restaurant_reminder_is_listed_in_myrawdah():
+    # Bug: a set restaurant reminder vanished — /myrawdah only listed Rawdah reminders.
+    from app.bot.rawdah import RawdahAssistant
+
+    n = FakeNotifier()
+    store = ReminderStore()
+
+    async def searcher(q):
+        return [_REST]
+
+    fa = RestaurantAssistant(store, n, searcher, clock=_clock)
+    await fa.handle_text(1, 10, "ar", "مطاعم إيطالي في دبي")
+    rem_btn = next(d for d in _buttons(n.sent[-1]) if d.startswith("rst:rem:"))
+    await fa.handle_callback(1, 10, "ar", rem_btn)
+    await fa.handle_text(1, 10, "ar", "بكرة الساعة ٨ بالليل")
+
+    rn = FakeNotifier()
+    rawdah = RawdahAssistant(store, rn, clock=_clock)
+    await rawdah.list_reminders(1, 10, "ar")  # this is what /myrawdah calls
+    listed = rn.texts[-1]
+    assert "Trattoria Napoli" in listed  # the reminder is visible, never vanishes
+    assert "🍽️" in listed  # labeled as a restaurant booking
+    # and it is cancelable from that list
+    assert any(d.startswith("rem:cancel:") for d in _buttons(rn.sent[-1]))
+
+
 async def test_stale_results_button_rejected():
     n = FakeNotifier()
 
@@ -512,26 +538,32 @@ async def test_geocode_fallback_retries_simpler_area():
     assert "Trattoria Napoli" in "\n".join(n.texts)  # results shown from the fallback
 
 
-async def test_stays_in_restaurant_flow_after_geocode_fail():
-    # Issue: after a failed lookup, a follow-up area must NOT drop to the generic bot.
+async def test_failed_search_is_not_sticky():
+    # A failed search releases the flow: a later unrelated message is NOT swallowed/geocoded.
     n = FakeNotifier()
-    calls = []
 
     async def searcher(q):
-        calls.append(q.area)
-        if q.area == "التجمع الخامس":
-            return [_REST]  # the second, plain-area message succeeds
-        raise OsmGeocodeError("no match")  # the first attempt fails to geocode
+        raise OsmGeocodeError("no match")
 
     fa = RestaurantAssistant(ReminderStore(), n, searcher, clock=_clock)
     await fa.handle_text(1, 10, "ar", "مطاعم في مكان غريب جدا")
     assert t("ar", "rest_geocode_fail") in n.texts
-    assert fa.is_active(1)  # still owns the next message
-    # The user now types just an area (no "restaurant" word): it stays in the flow and searches.
-    await fa.handle_text(1, 10, "ar", "التجمع الخامس")
-    assert "التجمع الخامس" in calls
-    assert "Trattoria Napoli" in "\n".join(n.texts)
-    assert not fa.is_active(1)  # results -> flow released
+    assert not fa.is_active(1)  # flow released, not sticky
+    assert not fa.owns_text(1, "التجمع الخامس")  # a bare follow-up is no longer captured
+    assert not fa.owns_text(1, "تمام شكرا")  # an acknowledgement is never captured
+
+
+async def test_reset_flow_clears_in_progress_state():
+    n = FakeNotifier()
+
+    async def searcher(q):
+        return [_REST]
+
+    fa = RestaurantAssistant(ReminderStore(), n, searcher, clock=_clock)
+    await fa.handle_text(1, 10, "ar", "مطاعم قريبة مني")  # awaiting a location
+    assert fa.is_active(1)
+    fa.reset_flow(1)
+    assert not fa.is_active(1) and not fa.owns_text(1, "القاهرة")
 
 
 async def test_new_cuisine_reparsed_while_awaiting_area():
@@ -551,16 +583,30 @@ async def test_new_cuisine_reparsed_while_awaiting_area():
     assert "اسكندرية" in captured["q"].area or "سكندرية" in captured["q"].area
 
 
-async def test_cancel_exits_restaurant_flow():
+async def test_busy_search_is_not_sticky():
+    n = FakeNotifier()
+
+    async def busy(q):
+        raise OsmRateLimited("busy")
+
+    fa = RestaurantAssistant(ReminderStore(), n, busy, clock=_clock)
+    await fa.handle_text(1, 10, "ar", "مطاعم في دبي")
+    assert t("ar", "rest_busy") in n.texts
+    assert not fa.is_active(1)  # a busy server does NOT trap the user in restaurant mode
+    assert not fa.owns_text(1, "تمام شكرا")  # so an unrelated ack is never swallowed
+
+
+async def test_cancel_and_ack_exit_awaiting_location():
     n = FakeNotifier()
 
     async def searcher(q):
-        raise OsmRateLimited("busy")
+        return [_REST]
 
     fa = RestaurantAssistant(ReminderStore(), n, searcher, clock=_clock)
-    await fa.handle_text(1, 10, "ar", "مطاعم في دبي")
-    assert fa.is_active(1)  # re-armed after a busy server
-    await fa.handle_text(1, 10, "ar", "إلغاء")
+    # "near me" is a genuine awaiting-location state (we asked a direct question).
+    await fa.handle_text(1, 10, "ar", "مطاعم قريبة مني")
+    assert fa.is_active(1)
+    await fa.handle_text(1, 10, "ar", "تمام شكرا")  # thanks/ack, NOT a city -> exit, not a search
     assert n.texts[-1] == t("ar", "rest_cancelled")
     assert not fa.is_active(1)
 

@@ -76,13 +76,42 @@ class Msg:
         self.answers.append(text)
 
 
+class _Flow:
+    """Minimal flight/restaurant stub: only the reset_flow hook /cancel calls."""
+
+    def reset_flow(self, uid):
+        pass
+
+
 async def test_cancel_after_writing_arabic_replies_in_arabic(coord):
     from app.bot import handlers
 
     resolve_language(coord.prefs, 5, "en", "عايز احجز")  # user wrote Arabic earlier
     m = Msg("/cancel", code="en")
-    await handlers.cmd_cancel(m, coord)
+    await handlers.cmd_cancel(m, coord, _Flow(), _Flow())
     assert m.answers == [T["ar"]["nothing_to_cancel"]]
+
+
+async def test_start_sends_only_welcome_and_clears_flows(coord):
+    from app.bot import handlers
+
+    calls = {"flight": 0, "rest": 0}
+
+    class Flow:
+        def __init__(self, key):
+            self.key = key
+
+        def reset_flow(self, uid):
+            calls[self.key] += 1
+
+    coord.notifier.sent.clear()
+    m = Msg("/start", code="ar")
+    await handlers.cmd_start(m, coord, Flow("flight"), Flow("rest"))
+    # both in-progress flows are cleared, and EXACTLY one message (the welcome) is sent
+    assert calls == {"flight": 1, "rest": 1}
+    assert len(coord.notifier.sent) == 1
+    assert coord.notifier.sent[0]["text"] == T["ar"]["welcome"]
+    assert coord.notifier.sent[0]["buttons"]  # the inline menu
 
 
 async def test_lang_command(coord):
