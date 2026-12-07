@@ -12,11 +12,13 @@ confirmed booking. It combines an LLM for **understanding intent** with determin
 English codebase · **Scope:** targets a bundled `mock_site`; real integrations are opt-in and
 reviewed.
 
-<!-- TODO(owner): drop a short screen-capture GIF of the bot here, e.g. docs/media/demo.gif -->
-<p align="center"><em>📸 Demo GIF / screenshots coming soon — see <a href="#demo">Demo</a>.</em></p>
+<p align="center">
+  <img src="docs/media/demo_flight.gif" width="340" alt="Flight search → confirm → PNR, end to end in Telegram" /><br/>
+  <em>Flight search → confirm with a button → booked PNR (Duffel <strong>sandbox</strong>, test mode). See <a href="#demo">Demo</a> for more.</em>
+</p>
 
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-372%20passing-success)
+![Tests](https://img.shields.io/badge/tests-376%20passing-success)
 ![Async](https://img.shields.io/badge/async-aiogram%20%7C%20SQLAlchemy%20%7C%20Playwright-blue)
 ![Docker](https://img.shields.io/badge/Docker-compose%20stack-2496ED?logo=docker&logoColor=white)
 ![Security](https://img.shields.io/badge/security-gitleaks%20%7C%20bandit%20%7C%20pip--audit-informational)
@@ -166,16 +168,31 @@ gitleaks.
 
 ## Demo
 
-<!-- TODO(owner): add media and update these links. Suggested: docs/media/ -->
-<!--
-  ![Start menu](docs/media/start-menu.png)
-  ![Flight search](docs/media/flight-search.png)
-  ![Restaurant discovery](docs/media/restaurants.png)
-  ![Booking confirmation](docs/media/confirm-book.gif)
--->
+Real captures of the Telegram bot (Egyptian-Arabic UI). Flights run against the **Duffel sandbox** —
+every ticket is clearly labeled "تجريبي / test mode" and no money moves.
 
-> _Screenshots and a short GIF of the Telegram bot will be added here:_
-> _the `/start` menu, a flight search, restaurant discovery, and a confirm-then-book flow._
+### Flight search → confirm → PNR
+
+![Flight booking, end to end](docs/media/demo_flight.gif)
+
+From a plain-language request the bot runs a short wizard (from / to / date / passengers), lists real
+sandbox offers with prices, waits for a **button press**, then books and returns a PNR — labeled test
+mode, never a real charge.
+
+<p>
+  <img src="docs/media/demo_menu.png" width="30%" alt="Start menu" />
+  <img src="docs/media/demo_flight_offers.png" width="30%" alt="Flight offers with prices (test mode)" />
+  <img src="docs/media/demo_flight_pnr.png" width="30%" alt="Booking confirmation with PNR, test mode" />
+</p>
+
+### Restaurant discovery (OpenStreetMap)
+
+![Restaurant discovery](docs/media/demo_restaurants.gif)
+
+Discovery-only: it searches OpenStreetMap (Overpass + Nominatim) by cuisine and city, returns place
+names with Google Maps links, and can set a reminder — it **never books** a restaurant.
+
+<p align="center"><img src="docs/media/demo_restaurants.png" width="34%" alt="Restaurant results with map links" /></p>
 
 ## Getting started
 

@@ -23,3 +23,7 @@ celerybeat-schedule*
 # CLAUDE.local.md is auto-loaded by Claude Code on top of the committed CLAUDE.md; never committed.
 CLAUDE.local.md
 SECURITY.private.md
+
+# Raw screen-recording source footage (optimized GIFs/PNGs are committed instead)
+docs/media/*.mp4
+docs/media/raw_*.mp4
