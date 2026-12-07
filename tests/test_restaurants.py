@@ -26,6 +26,8 @@ from app.bot.restaurants import (
     _area_candidates,
     _cuisine,
     _extract_area,
+    _is_results_question,
+    _referenced_index,
     is_restaurant,
 )
 from app.bot.texts import t
@@ -503,6 +505,88 @@ async def test_cancel_exits_restaurant_flow():
     await fa.handle_text(1, 10, "ar", "إلغاء")
     assert n.texts[-1] == t("ar", "rest_cancelled")
     assert not fa.is_active(1)
+
+
+def test_is_results_question():
+    assert _is_results_question("مفيش منيو المطعم الأول؟")
+    assert _is_results_question("لا منيو الاكل")
+    assert _is_results_question("انهي أرخص؟")
+    assert _is_results_question("المطعم التاني فاتح دلوقتي؟")
+    assert _is_results_question("what's on the menu?")
+    # a genuine new search is NOT a results-question
+    assert not _is_results_question("مطاعم في جدة")
+    assert not _is_results_question("مطاعم فاتحة في دبي")  # "open restaurants in Dubai" = search
+
+
+def test_referenced_index():
+    assert _referenced_index("المطعم الأول", 3) == 0
+    assert _referenced_index("التاني من فضلك", 3) == 1
+    assert _referenced_index("رقم ٣", 3) == 2
+    assert _referenced_index("number 2", 3) == 1
+    assert _referenced_index("رقم 9", 3) is None  # out of range
+    assert _referenced_index("منيو الاكل", 3) is None  # no reference
+
+
+async def test_menu_question_is_answered_not_searched():
+    n = FakeNotifier()
+    calls = []
+
+    async def searcher(q):
+        calls.append(q)
+        return [_REST]
+
+    fa = RestaurantAssistant(ReminderStore(), n, searcher, clock=_clock)
+    await fa.handle_text(1, 10, "ar", "مطاعم إيطالي في دبي")  # one real search -> results shown
+    assert len(calls) == 1
+    # Now ask about the menu of the first one: honest answer, NO new search.
+    await fa.handle_text(1, 10, "ar", "مفيش منيو المطعم الأول؟")
+    assert len(calls) == 1  # searcher was NOT called again
+    assert t("ar", "rest_q_menu") in n.texts
+    # the referenced restaurant is re-shared with its map link + a remind button
+    assert "Trattoria Napoli" in n.texts[-1]
+    assert any(d.startswith("rst:rem:") for d in _buttons(n.sent[-1]))
+
+
+async def test_bare_menu_text_not_treated_as_place():
+    n = FakeNotifier()
+    calls = []
+
+    async def searcher(q):
+        calls.append(q)
+        return [_REST]
+
+    fa = RestaurantAssistant(ReminderStore(), n, searcher, clock=_clock)
+    await fa.handle_text(1, 10, "ar", "مطاعم في دبي")
+    assert len(calls) == 1
+    await fa.handle_text(1, 10, "ar", "لا منيو الاكل")  # the exact message from the bug report
+    assert len(calls) == 1  # not geocoded as "منيو الاكل"
+    assert t("ar", "rest_q_menu") in n.texts
+
+
+async def test_hours_question_about_shown_result():
+    n = FakeNotifier()
+
+    async def searcher(q):
+        return [_REST]
+
+    fa = RestaurantAssistant(ReminderStore(), n, searcher, clock=_clock)
+    await fa.handle_text(1, 10, "ar", "مطاعم في دبي")
+    await fa.handle_text(1, 10, "ar", "المطعم الأول فاتح دلوقتي؟")
+    assert t("ar", "rest_q_hours") in n.texts
+
+
+async def test_new_search_still_works_after_results():
+    n = FakeNotifier()
+    areas = []
+
+    async def searcher(q):
+        areas.append(q.area)
+        return [_REST]
+
+    fa = RestaurantAssistant(ReminderStore(), n, searcher, clock=_clock)
+    await fa.handle_text(1, 10, "ar", "مطاعم في دبي")
+    await fa.handle_text(1, 10, "ar", "مطاعم في جدة")  # a real new search, not a results-question
+    assert areas == ["دبي", "جدة"]
 
 
 async def test_deliver_restaurant_reminder():

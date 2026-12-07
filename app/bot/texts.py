@@ -332,6 +332,18 @@ T = {
         "rest_no_results": "ملقيتش مطاعم بالمواصفات دي. جرّب منطقة أكبر جنبك أو نوع أكل تاني.",
         "rest_error": "حصل خطأ وأنا بدوّر على المطاعم. جرّب كمان شوية.",
         "rest_cancelled": "تمام، وقفت البحث عن مطاعم. ابعت /restaurants لما تحب تدوّر تاني.",
+        "rest_q_menu": (
+            "مفيش مصدر قانوني لمنيو أو أسعار المطاعم، فمعلش مش قادر أجيبهم 🙏 "
+            "بس دي بيانات المطعم ولينك الخريطة، تقدر تفتحه وتشوف المنيو بنفسك:"
+        ),
+        "rest_q_hours": (
+            "بعرض مواعيد العمل بس لما حد يكون ضايفها على الخريطة، ومش بقدر أأكد «فاتح دلوقتي». "
+            "افتح لينك المطعم وتأكد بنفسك:"
+        ),
+        "rest_q_unknown": (
+            "المعلومة دي مش موجودة في بيانات الخرايط اللي بستخدمها. أقدر أعرض الاسم والنوع "
+            "والعنوان والمواعيد (لو متسجلة) ولينك الخريطة بس. دي المطاعم تاني:"
+        ),
         "rest_results_head": "لقيتلك المطاعم دي 🍽️:",
         "rest_attribution": (
             "ℹ️ البيانات من OpenStreetMap — أنا بدوّر بس، الحجز بتعمله بنفسك. "
@@ -698,6 +710,18 @@ T = {
         "rest_error": "Something went wrong searching restaurants. Try again shortly.",
         "rest_cancelled": "OK, I've stopped the restaurant search. Send /restaurants to search "
         "again.",
+        "rest_q_menu": (
+            "There's no legal data source for restaurant menus or prices, so I can't show them 🙏 "
+            "Here's the restaurant and its map link — open it to check the menu yourself:"
+        ),
+        "rest_q_hours": (
+            "I only show opening hours when someone added them to the map, and I can't confirm "
+            '"open now". Open the restaurant\'s link to check:'
+        ),
+        "rest_q_unknown": (
+            "That isn't in the map data I use. I can show name, cuisine, address, hours "
+            "(if listed) and a map link only. Here are the restaurants again:"
+        ),
         "rest_results_head": "Here are some restaurants 🍽️:",
         "rest_attribution": (
             "ℹ️ Data from OpenStreetMap — I only search; you book yourself. "

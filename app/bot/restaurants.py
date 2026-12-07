@@ -100,6 +100,71 @@ _CANCEL = re.compile(
     r"^\s*(الغاء|إلغاء|الغ|كنسل|بطّل|بطل|سيبك|cancel|stop|nvm|never\s*mind)\s*$", re.I
 )
 
+# Questions ABOUT the already-shown results (not a new area to search). OSM carries no menus and no
+# prices, so we answer these honestly instead of geocoding the question text as if it were a place.
+_MENU_Q = re.compile(
+    r"منيو|مينو|قائم[ةه]\s*(الطعام|الاكل|الأكل)|الاصناف|الأصناف|اكل\s*اي[هة]|بياكلوا|"
+    r"menu|dishes?|food\s*list",
+    re.I,
+)
+_PRICE_Q = re.compile(
+    r"بكام|السعر|الاسعار|الأسعار|ارخص|أرخص|اغلى|أغلى|تكلفة|price|prices|cost|cheap|how\s*much",
+    re.I,
+)
+_HOURS_Q = re.compile(
+    r"فاتح|فاتح[ةه]|مفتوح|بيفتح|بيقفل|مقفول|مواعيد|open\s*now|opening\s*hours|still\s*open|closed",
+    re.I,
+)
+# "the first / second one", "number 2" — a reference to a specific shown result.
+_ORDINAL = re.compile(
+    r"الاولاني|الاول|الأول|التاني|الثاني|التالت|الثالث|الرابع|الخامس|"
+    r"\bfirst\b|\bsecond\b|\bthird\b|رقم\s*[0-9٠-٩]+|number\s*[0-9]+",
+    re.I,
+)
+# "these / those / the ones above" — a reference to the shown set as a whole.
+_THESE = re.compile(r"\bدول\b|دي\b|المطعم\s*ده|اللي\s*فوق|these|those|the\s*ones?", re.I)
+
+_ORDINAL_WORDS: tuple[tuple[str, int], ...] = (
+    ("الاولاني", 0), ("الأول", 0), ("الاول", 0), ("first", 0),
+    ("الثاني", 1), ("التاني", 1), ("second", 1),
+    ("الثالث", 2), ("التالت", 2), ("third", 2),
+    ("الرابع", 3), ("fourth", 3),
+    ("الخامس", 4), ("fifth", 4),
+)  # fmt: skip
+_AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+
+
+def _is_results_question(text: str) -> bool:
+    """True when the message asks about the shown restaurants (menu/price/hours/"the first one")
+    rather than naming a new place to search."""
+    if _MENU_Q.search(text) or _PRICE_Q.search(text):
+        return True  # menus/prices are never a place name
+    if _ORDINAL.search(text) or _THESE.search(text):
+        return True  # references a specific shown result
+    # Bare hours question ("مفتوح دلوقتي؟") — but "مطاعم فاتحة في دبي" is a real search, not this.
+    return bool(_HOURS_Q.search(text) and not is_restaurant(text))
+
+
+def _question_kind(text: str) -> str:
+    if _MENU_Q.search(text) or _PRICE_Q.search(text):
+        return "menu"
+    if _HOURS_Q.search(text):
+        return "hours"
+    return "unknown"
+
+
+def _referenced_index(text: str, count: int) -> int | None:
+    """Which shown result the user means ("الأول" -> 0, "رقم 2" -> 1). None if unspecified."""
+    for word, idx in _ORDINAL_WORDS:
+        if re.search(rf"\b{word}\b" if word.isascii() else word, text, re.I):
+            return idx if 0 <= idx < count else None
+    m = re.search(r"(?:رقم|number)\s*([0-9]+)", text.translate(_AR_DIGITS), re.I)
+    if m:
+        idx = int(m.group(1)) - 1
+        return idx if 0 <= idx < count else None
+    return None
+
+
 _RESULTS_TTL_SECONDS = 30 * 60
 
 
@@ -210,6 +275,11 @@ class RestaurantAssistant:
         if user_id in self._pending_reminder:
             await self._set_reminder(user_id, chat_id, lang, text)
             return
+        # A question about the already-shown results (menu/price/hours/"the first one") — answer it
+        # honestly, never geocode the question text as a new place.
+        if self._live_results(user_id) is not None and _is_results_question(text):
+            await self._answer_results_question(user_id, chat_id, lang, text)
+            return
         pending = self._awaiting_location.get(user_id)
         if pending is not None:
             if _is_cancel(text):
@@ -303,6 +373,26 @@ class RestaurantAssistant:
             self._results.pop(user_id, None)
             return None
         return res
+
+    async def _answer_results_question(
+        self, user_id: int, chat_id: int, lang: str, text: str
+    ) -> None:
+        """Honestly answer a question about the shown results (OSM has no menus/prices), then
+        re-share the relevant restaurant(s) + map link so the user can check for themselves."""
+        key = {"menu": "rest_q_menu", "hours": "rest_q_hours"}.get(
+            _question_kind(text), "rest_q_unknown"
+        )
+        await self.notifier.send(chat_id, t(lang, key))
+        res = self._live_results(user_id)
+        if res is None:
+            return
+        idx = _referenced_index(text, len(res.restaurants))
+        if idx is not None:
+            r = res.restaurants[idx]
+            rows: Buttons = [[(t(lang, "btn_rest_remind", n=idx + 1), f"rst:rem:{res.gen}:{idx}")]]
+            await self.notifier.send(chat_id, _fmt_restaurant(r, idx + 1), rows)
+        else:
+            await self._send_results(user_id, chat_id, lang, res.restaurants)
 
     async def _typing(self, chat_id: int) -> None:
         action = getattr(self.notifier, "chat_action", None)
