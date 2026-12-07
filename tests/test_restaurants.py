@@ -75,6 +75,9 @@ def test_parse_restaurants_empty():
 
 
 # ----------------------------------------------------------------- adapter (offline)
+_OFFICIAL = "https://overpass-api.de/api/interpreter"  # pin, independent of .env OSM_OVERPASS_URL
+
+
 def _client(handler):
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
@@ -96,7 +99,8 @@ async def test_adapter_geocodes_then_searches_overpass():
         seen["ql"] = request.content.decode()
         return httpx.Response(200, json=_overpass_elements())
 
-    adapter = OsmAdapter(client=_client(handler))
+    # Pin the endpoint so the assertion is independent of any OSM_OVERPASS_URL override in .env.
+    adapter = OsmAdapter(overpass_url=_OFFICIAL, client=_client(handler))
     out = await adapter.search(OsmQuery(area="Dubai", cuisine="italian"))
     await adapter.close()
     assert seen["geo_q"] == "Dubai"
@@ -113,7 +117,7 @@ async def test_adapter_uses_coordinates_without_geocoding():
         hosts.append(request.url.host)
         return httpx.Response(200, json=_overpass_elements())
 
-    adapter = OsmAdapter(client=_client(handler))
+    adapter = OsmAdapter(overpass_url=_OFFICIAL, client=_client(handler))
     out = await adapter.search(OsmQuery(latitude=25.1, longitude=55.2))
     await adapter.close()
     assert hosts == ["overpass-api.de"]  # no Nominatim call

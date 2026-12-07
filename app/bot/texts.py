@@ -23,6 +23,31 @@ T = {
             "الأوامر: /help /status /flight /restaurants /cancel /rawdah /myrawdah /reset /lang\n\n"
             "الخدمات المتاحة:\n{services}"
         ),
+        # --- /start welcome + button menu ---
+        "welcome": (
+            "أهلاً بيك في NaviGo 👋\n"
+            "مساعدك للسفر والمواعيد. أقدر أساعدك في:\n"
+            "✈️ حجز طيران (تجريبي)\n"
+            "🍽️ البحث عن مطاعم\n"
+            "🕌 تذكيرات حجز الروضة الشريفة\n"
+            "🗓 مواعيد تجريبية على موقع وهمي\n\n"
+            "اختار من الأزرار تحت 👇 أو اكتب اللي عايزه على طول."
+        ),
+        "menu_mock": (
+            "🗓 المواعيد دي تجريبية بالكامل على موقع وهمي (mock) — مش موقع حقيقي.\n"
+            "اكتب الخدمة والتاريخ، مثلاً: «احجزلي تجديد جواز يوم ١٥».\n"
+            "⚠️ تجريبي للعرض بس — مش هحجز ولا هدفع غير لما تدوس «تأكيد»."
+        ),
+        "menu_settings": "⚙️ الإعدادات — اختار:",
+        "btn_menu_flight": "✈️ حجز طيران",
+        "btn_menu_restaurants": "🍽️ مطاعم",
+        "btn_menu_rawdah": "🕌 مساعد الروضة",
+        "btn_menu_mock": "🗓 مواعيد (تجريبي)",
+        "btn_menu_requests": "📋 طلباتي",
+        "btn_menu_settings": "⚙️ إعدادات",
+        "btn_menu_help": "❓ مساعدة",
+        "btn_settings_lang": "🌐 اللغة",
+        "btn_settings_mode": "🧭 طريقة الحجز",
         "delete_confirm": (
             "⚠️ ده هيمسح كل بياناتك عندنا: الطلبات، وجلسات الدخول المحفوظة، والمحادثة، "
             "وإعداداتك، ويلغي أي طلب شغال. مش هينفع نرجّعها.\n"
@@ -342,6 +367,31 @@ T = {
             "/lang\n\n"
             "Available services:\n{services}"
         ),
+        # --- /start welcome + button menu ---
+        "welcome": (
+            "Welcome to NaviGo 👋\n"
+            "Your travel & appointments helper. I can help with:\n"
+            "✈️ Flight booking (demo)\n"
+            "🍽️ Finding restaurants\n"
+            "🕌 Al-Rawdah booking reminders\n"
+            "🗓 Demo appointments on a mock site\n\n"
+            "Pick a button below 👇 or just type what you need."
+        ),
+        "menu_mock": (
+            "🗓 These appointments are a full DEMO on a mock site — not a real service.\n"
+            'Type the service and date, e.g. "book a passport renewal on the 15th".\n'
+            "⚠️ Demo only — I never book or pay until you press Confirm."
+        ),
+        "menu_settings": "⚙️ Settings — choose:",
+        "btn_menu_flight": "✈️ Flights",
+        "btn_menu_restaurants": "🍽️ Restaurants",
+        "btn_menu_rawdah": "🕌 Rawdah helper",
+        "btn_menu_mock": "🗓 Appointments (demo)",
+        "btn_menu_requests": "📋 My requests",
+        "btn_menu_settings": "⚙️ Settings",
+        "btn_menu_help": "❓ Help",
+        "btn_settings_lang": "🌐 Language",
+        "btn_settings_mode": "🧭 Booking mode",
         "delete_confirm": (
             "⚠️ This deletes all your data here: requests, saved login sessions, the "
             "conversation and your settings, and cancels any active request. It can't be undone.\n"

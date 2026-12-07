@@ -17,7 +17,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 from app.agent.llm import get_llm
 from app.agent.prefs import resolve_language
 from app.bot.access import AccessStore, clean_text
-from app.bot.booking import BookingCoordinator
+from app.bot.booking import BookingCoordinator, Buttons
 from app.bot.dialogue import respond
 from app.bot.flight import FlightAssistant, is_flight
 from app.bot.rawdah import RawdahAssistant, has_personal_data, is_rawdah, parse_cancel
@@ -40,6 +40,22 @@ log = logging.getLogger(__name__)
 router = Router(name="main")
 
 PROGRESS_AFTER_SECONDS = 3.0
+
+# The /start menu. Each button carries "menu:<action>"; on_menu_button routes it to the flow.
+# Order matches the services the user sees; mock appointments are clearly marked "تجريبي".
+_MENU_ACTIONS = ("flight", "restaurants", "rawdah", "mock", "requests", "settings", "help")
+
+
+def welcome_keyboard(lang: str) -> Buttons:
+    return [
+        [(t(lang, "btn_menu_flight"), "menu:flight"),
+         (t(lang, "btn_menu_restaurants"), "menu:restaurants")],
+        [(t(lang, "btn_menu_rawdah"), "menu:rawdah"),
+         (t(lang, "btn_menu_mock"), "menu:mock")],
+        [(t(lang, "btn_menu_requests"), "menu:requests"),
+         (t(lang, "btn_menu_settings"), "menu:settings")],
+        [(t(lang, "btn_menu_help"), "menu:help")],
+    ]  # fmt: skip
 
 
 def user_lang(
@@ -84,6 +100,12 @@ async def run_with_progress(
 
 
 @router.message(CommandStart())
+async def cmd_start(message: Message, coordinator: BookingCoordinator) -> None:
+    """Professional welcome + inline service menu. Typing still works as a shortcut."""
+    lang = user_lang(message, coordinator)
+    await coordinator.notifier.send(message.chat.id, t(lang, "welcome"), welcome_keyboard(lang))
+
+
 @router.message(Command("help"))
 async def cmd_help(message: Message, coordinator: BookingCoordinator) -> None:
     lang = user_lang(message, coordinator)
@@ -293,6 +315,79 @@ async def on_lang_button(cb: CallbackQuery, bot: Bot, coordinator: BookingCoordi
             await bot.edit_message_text(
                 text, chat_id=cb.message.chat.id, message_id=cb.message.message_id
             )
+
+
+def _settings_keyboard(lang: str) -> Buttons:
+    return [[(t(lang, "btn_settings_lang"), "menu:lang"),
+             (t(lang, "btn_settings_mode"), "menu:mode")]]  # fmt: skip
+
+
+def _lang_buttons() -> Buttons:
+    return [[("العربي", "lang:ar"), ("English", "lang:en")], [("تلقائي / Auto", "lang:auto")]]
+
+
+def _mode_buttons(lang: str) -> Buttons:
+    rows: Buttons = [[(t(lang, f"mode_{m}"), f"mode:{m}")] for m in MODES]
+    default = t(lang, "mode_default", mode=t(lang, f"mode_{get_settings().adapter_mode}"))
+    rows.append([(default, "mode:default")])
+    return rows
+
+
+async def route_menu(
+    action: str,
+    uid: int,
+    chat_id: int,
+    lang: str,
+    *,
+    coordinator: BookingCoordinator,
+    flight: FlightAssistant,
+    restaurants: RestaurantAssistant,
+    rawdah: RawdahAssistant,
+) -> None:
+    """Dispatch a /start menu button to the matching flow. Pure routing (no aiogram types), so it
+    is unit-testable. Typing a request still works as a shortcut for every one of these."""
+    notifier = coordinator.notifier
+    if action == "flight":
+        await flight.start(uid, chat_id, lang, "")
+    elif action == "restaurants":
+        await restaurants.show_prompt(chat_id, lang)
+    elif action == "rawdah":
+        await rawdah.show_info(chat_id, lang)
+    elif action == "mock":
+        await notifier.send(chat_id, t(lang, "menu_mock"))
+    elif action == "requests":
+        await notifier.send(chat_id, coordinator.status_text(uid, lang))
+    elif action == "settings":
+        await notifier.send(chat_id, t(lang, "menu_settings"), _settings_keyboard(lang))
+    elif action == "lang":
+        await notifier.send(chat_id, t(lang, "lang_choose"), _lang_buttons())
+    elif action == "mode":
+        await notifier.send(
+            chat_id,
+            t(lang, "mode_choose", current=mode_label(coordinator, uid, lang)),
+            _mode_buttons(lang),
+        )
+    elif action == "help":
+        await notifier.send(chat_id, t(lang, "help", services=services_list(lang)))
+
+
+@router.callback_query(F.data.startswith("menu:"))
+async def on_menu_button(
+    cb: CallbackQuery,
+    bot: Bot,
+    coordinator: BookingCoordinator,
+    rawdah: RawdahAssistant,
+    flight: FlightAssistant,
+    restaurants: RestaurantAssistant,
+) -> None:
+    uid, lang = cb.from_user.id, user_lang(cb, coordinator)
+    chat_id = cb.message.chat.id if cb.message else uid
+    await cb.answer()
+    async with coordinator.user_lock(uid):
+        await route_menu(
+            cb.data.split(":", 1)[1], uid, chat_id, lang,
+            coordinator=coordinator, flight=flight, restaurants=restaurants, rawdah=rawdah,
+        )  # fmt: skip
 
 
 @router.message(Command("cancel"))
