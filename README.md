@@ -37,6 +37,17 @@ evading bot protection, so the conclusion was: **automation is not possible with
 The reminder assistant is the supported alternative — it helps the user book manually and never
 contacts Nusuk.
 
+## Restaurant discovery
+
+`/restaurants` (or natural language like "مطاعم إيطالي في دبي") finds nearby restaurants and
+offers a one-tap reminder to book a table yourself — discovery only, the bot never books.
+
+> Restaurant discovery uses the free, keyless OpenStreetMap / Overpass service (no API key, no
+> billing), which can be rate-limited or slow at busy times; the bot retries the primary and a
+> fallback Overpass endpoint a few times and, if all are busy, asks you to try again in a minute.
+> (Extra mirrors are configurable but off by default — the public ones surveyed were unusable
+> without bypassing bot protection, which the project forbids.)
+
 ## Requirements
 
 - Windows / Linux / macOS

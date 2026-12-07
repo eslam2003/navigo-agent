@@ -163,14 +163,24 @@ class Settings(BaseSettings):
     # (429/502/503/504/timeout/connect error). Both are keyless; NEVER point either at a mirror
     # that requires bypassing bot protection. Set to "" to disable failover.
     osm_overpass_fallback_url: str = "https://maps.mail.ru/osm/tools/overpass/api/interpreter"
+    # Extra public Overpass mirrors (comma-separated), tried after the primary + fallback and
+    # rotated between calls. Empty by default: the public mirrors surveyed were unusable — dead DNS
+    # (overpass.osm.jp), a hard 403 (overpass.openstreetmap.fr), an empty database that returns
+    # HTTP 200 with zero elements (overpass.osm.ch), or an anti-bot interstitial we must not bypass
+    # (kumi.systems, private.coffee). Add one here only if it is keyless, returns real data, and
+    # needs no bot-protection bypass. All keyless; NONE may require bypassing bot protection.
+    osm_overpass_mirrors: str = ""
+    # When every endpoint is busy, retry the whole set this many times with a short backoff.
+    osm_overpass_attempts: int = 2
+    osm_overpass_backoff_seconds: float = 0.5
     osm_nominatim_url: str = "https://nominatim.openstreetmap.org"
     osm_user_agent: str = "NaviGo-Bot/1.0 (portfolio project; restaurant discovery)"
     osm_language: str = "ar"
     osm_max_results: int = 8
-    # The free public Overpass endpoint is correct but its latency varies a lot with load. We cap
-    # the wait at a sensible bound; on timeout/429 the bot shows a "server is busy" message rather
-    # than hanging. Point OSM_OVERPASS_URL at a self-hosted/regional instance for fast results.
+    # Overall client timeout (geocode). Each Overpass attempt uses the shorter per-attempt timeout
+    # below so retrying across several busy mirrors stays bounded instead of hanging.
     osm_timeout_seconds: float = 35.0
+    osm_overpass_timeout_seconds: float = 12.0
 
 
 @lru_cache

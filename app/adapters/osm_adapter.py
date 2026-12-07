@@ -19,6 +19,7 @@ This is a plain HTTP client, not a ``SiteAdapter``: no login, no session, no boo
 secret to configure or log — both endpoints are keyless.
 """
 
+import asyncio
 import logging
 from dataclasses import dataclass
 
@@ -136,6 +137,7 @@ class OsmAdapter:
         *,
         overpass_url: str | None = None,
         overpass_fallback_url: str | None = None,
+        overpass_mirrors: str | None = None,
         nominatim_url: str | None = None,
         user_agent: str | None = None,
         language: str | None = None,
@@ -143,15 +145,22 @@ class OsmAdapter:
         client: httpx.AsyncClient | None = None,
     ):
         s = get_settings()
-        primary = overpass_url or s.osm_overpass_url
-        # Primary first, then the configured fallback. Deduped, order preserved. The fallback is
-        # only consulted when the primary is busy/unreachable (never on a real 4xx or empty result).
-        urls = [primary]
+        # Endpoint list: primary, then the configured fallback, then extra mirrors. Deduped, order
+        # preserved. Each is only consulted when the previous is busy/unreachable (never on a real
+        # 4xx or an empty result). All keyless; none may require bypassing bot protection.
+        urls: list[str] = []
         fb = overpass_fallback_url
-        fallback = (fb if fb is not None else s.osm_overpass_fallback_url).strip()
-        if fallback and fallback != primary:
-            urls.append(fallback)
+        fb = fb if fb is not None else s.osm_overpass_fallback_url
+        mirrors = overpass_mirrors if overpass_mirrors is not None else s.osm_overpass_mirrors
+        for u in [overpass_url or s.osm_overpass_url, fb, *mirrors.split(",")]:
+            u = u.strip()
+            if u and u not in urls:
+                urls.append(u)
         self._overpass_urls = urls
+        self._attempts = max(1, s.osm_overpass_attempts)
+        self._backoff = s.osm_overpass_backoff_seconds
+        self._attempt_timeout = s.osm_overpass_timeout_seconds
+        self._rr = 0  # round-robin cursor: rotate which endpoint we try first per call
         self._nominatim_url = (nominatim_url or s.osm_nominatim_url).rstrip("/")
         # A descriptive User-Agent is required by the Nominatim policy (and polite for Overpass).
         # It names the app only — no personal data.
@@ -210,33 +219,50 @@ class OsmAdapter:
         data = await self._overpass_post(ql)
         return parse_restaurants(data)[: self._max_results]
 
+    def _rotated_urls(self) -> list[str]:
+        """Endpoints with the starting point rotated per call, so load is spread across mirrors."""
+        n = len(self._overpass_urls)
+        start = self._rr % n if n else 0
+        self._rr += 1
+        return [self._overpass_urls[(start + k) % n] for k in range(n)]
+
     async def _overpass_post(self, ql: str) -> dict:
-        """POST a QL query, trying each configured Overpass instance in turn. A busy/unreachable
-        primary (429/5xx/timeout/connect error) falls over to the next URL; a real 4xx or bad JSON
-        fails immediately (it would fail the same way everywhere)."""
+        """POST a QL query, trying each Overpass instance in turn, for a few rounds with a short
+        backoff. A busy/unreachable endpoint (429/5xx/timeout/connect error) falls over to the next;
+        a real 4xx or bad JSON fails immediately (it would fail the same way everywhere). When every
+        endpoint stays busy across all rounds, the last busy error is raised so the bot can tell the
+        user the free service is at capacity."""
+        urls = self._rotated_urls()
         last_busy: OsmError | None = None
-        for i, url in enumerate(self._overpass_urls):
-            try:
-                resp = await self._client.post(url, data={"data": ql}, headers=self._headers())
-            except httpx.ConnectError as e:
-                last_busy = OsmUnreachable(f"cannot reach Overpass: {type(e).__name__}")
-            except httpx.TimeoutException:
-                last_busy = OsmRateLimited("Overpass timed out (busy)")
-            except httpx.HTTPError as e:
-                raise OsmError(f"Overpass request failed: {type(e).__name__}") from e
-            else:
-                if resp.status_code in _BUSY_STATUSES:  # "at capacity" (5xx) or rate limit (429)
-                    last_busy = OsmRateLimited(f"Overpass busy (HTTP {resp.status_code})")
-                elif resp.status_code >= 400:
-                    log.warning("overpass error: status=%s", resp.status_code)
-                    raise OsmError(f"Overpass returned HTTP {resp.status_code}")
+        for attempt in range(self._attempts):
+            for url in urls:
+                try:
+                    resp = await self._client.post(
+                        url,
+                        data={"data": ql},
+                        headers=self._headers(),
+                        timeout=self._attempt_timeout,
+                    )
+                except httpx.ConnectError as e:
+                    last_busy = OsmUnreachable(f"cannot reach Overpass: {type(e).__name__}")
+                except httpx.TimeoutException:
+                    last_busy = OsmRateLimited("Overpass timed out (busy)")
+                except httpx.HTTPError as e:
+                    raise OsmError(f"Overpass request failed: {type(e).__name__}") from e
                 else:
-                    try:
-                        return resp.json()
-                    except ValueError as e:
-                        raise OsmError("Overpass returned non-JSON") from e
-            if i + 1 < len(self._overpass_urls):
-                log.warning("overpass instance busy, trying fallback: %s", last_busy)
+                    if resp.status_code in _BUSY_STATUSES:  # "at capacity" (5xx) / rate limit (429)
+                        last_busy = OsmRateLimited(f"Overpass busy (HTTP {resp.status_code})")
+                    elif resp.status_code >= 400:
+                        log.warning("overpass error: status=%s", resp.status_code)
+                        raise OsmError(f"Overpass returned HTTP {resp.status_code}")
+                    else:
+                        try:
+                            return resp.json()
+                        except ValueError as e:
+                            raise OsmError("Overpass returned non-JSON") from e
+            if attempt + 1 < self._attempts:  # all endpoints busy this round: back off and retry
+                log.warning("all overpass instances busy, retry round %s", attempt + 2)
+                await asyncio.sleep(self._backoff * (attempt + 1))
         raise last_busy or OsmError("no Overpass instance configured")
 
     async def check_session(self) -> bool:

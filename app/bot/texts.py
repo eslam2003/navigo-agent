@@ -327,7 +327,7 @@ T = {
         ),
         "rest_searching": "⏳ بدوّر على مطاعم… ممكن تاخد شوية",
         "rest_geocode_fail": "ملقيتش المكان ده على الخريطة 🗺️ اكتب اسم مدينة أوضح، أو ابعت موقعك.",
-        "rest_busy": "السيرفر المجاني زحمة دلوقتي، جرّب تاني كمان شوية ⏳",
+        "rest_busy": "السيرفر المجاني زحمة دلوقتي 🙏 جرّب تاني بعد دقيقة.",
         "rest_unreachable": "مش قادر أوصل لخدمة المطاعم دلوقتي 🌐 جرّب تاني كمان شوية.",
         "rest_no_results": "ملقيتش مطاعم بالمواصفات دي. جرّب منطقة أكبر جنبك أو نوع أكل تاني.",
         "rest_error": "حصل خطأ وأنا بدوّر على المطاعم. جرّب كمان شوية.",
@@ -705,7 +705,7 @@ T = {
         "rest_searching": "⏳ Searching restaurants… this may take a moment",
         "rest_geocode_fail": "I couldn't find that place on the map 🗺️ Try a clearer city name, "
         "or share your location.",
-        "rest_busy": "The free server is busy right now — please try again in a bit ⏳",
+        "rest_busy": "The free server is busy right now 🙏 please try again in a minute.",
         "rest_unreachable": "I can't reach the restaurant service right now 🌐 "
         "Please try again shortly.",
         "rest_no_results": "No restaurants matched that. Try a bigger area nearby or another "

@@ -187,7 +187,12 @@ async def test_adapter_fails_over_to_fallback_when_primary_busy():
             return httpx.Response(502)
         return httpx.Response(200, json=_overpass_elements())  # fallback answers
 
-    a = OsmAdapter(overpass_url=_OFFICIAL, overpass_fallback_url=_FALLBACK, client=_client(handler))
+    a = OsmAdapter(
+        overpass_url=_OFFICIAL,
+        overpass_fallback_url=_FALLBACK,
+        overpass_mirrors="",
+        client=_client(handler),
+    )
     out = await a.search(OsmQuery(latitude=1.0, longitude=2.0))
     await a.close()
     assert hosts == ["overpass-api.de", "mirror.example"]  # tried primary, then fell over
@@ -203,7 +208,12 @@ async def test_adapter_fails_over_on_timeout():
             raise httpx.ReadTimeout("slow", request=request)
         return httpx.Response(200, json=_overpass_elements())
 
-    a = OsmAdapter(overpass_url=_OFFICIAL, overpass_fallback_url=_FALLBACK, client=_client(handler))
+    a = OsmAdapter(
+        overpass_url=_OFFICIAL,
+        overpass_fallback_url=_FALLBACK,
+        overpass_mirrors="",
+        client=_client(handler),
+    )
     out = await a.search(OsmQuery(latitude=1.0, longitude=2.0))
     await a.close()
     assert hosts == ["overpass-api.de", "mirror.example"]
@@ -214,11 +224,58 @@ async def test_adapter_both_instances_busy_raises_busy():
     a = OsmAdapter(
         overpass_url=_OFFICIAL,
         overpass_fallback_url=_FALLBACK,
+        overpass_mirrors="",
         client=_client(lambda r: httpx.Response(503)),
     )
     with pytest.raises(OsmRateLimited):  # both busy -> still "busy", not the vague error
         await a.search(OsmQuery(latitude=1.0, longitude=2.0))
     await a.close()
+
+
+async def test_adapter_retries_rounds_then_succeeds(monkeypatch):
+    # Every endpoint is busy on the first pass, then one recovers: a retry round should find it.
+    monkeypatch.setattr("app.adapters.osm_adapter.asyncio.sleep", _no_sleep)
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] <= 2:  # first round (both endpoints) busy
+            return httpx.Response(504)
+        return httpx.Response(200, json=_overpass_elements())  # second round recovers
+
+    a = OsmAdapter(
+        overpass_url=_OFFICIAL,
+        overpass_fallback_url=_FALLBACK,
+        overpass_mirrors="",
+        client=_client(handler),
+    )
+    out = await a.search(OsmQuery(latitude=1.0, longitude=2.0))
+    await a.close()
+    assert calls["n"] == 3 and len(out) == 1  # 2 busy + 1 success on the retry round
+
+
+async def _no_sleep(*_a, **_k):
+    return None
+
+
+async def test_adapter_rotates_starting_endpoint():
+    # Successive calls start at a different endpoint, so load is spread across mirrors.
+    first_hosts = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        first_hosts.append(request.url.host)
+        return httpx.Response(200, json=_overpass_elements())
+
+    a = OsmAdapter(
+        overpass_url=_OFFICIAL,
+        overpass_fallback_url=_FALLBACK,
+        overpass_mirrors="",
+        client=_client(handler),
+    )
+    await a.search(OsmQuery(latitude=1.0, longitude=2.0))
+    await a.search(OsmQuery(latitude=1.0, longitude=2.0))
+    await a.close()
+    assert first_hosts == ["overpass-api.de", "mirror.example"]  # rotated to the 2nd on call #2
 
 
 async def test_adapter_does_not_fail_over_on_real_4xx():
