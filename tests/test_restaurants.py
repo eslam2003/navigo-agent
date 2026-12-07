@@ -27,6 +27,7 @@ from app.bot.restaurants import (
     _cuisine,
     _extract_area,
     _is_results_question,
+    _looks_like_search,
     _referenced_index,
     is_restaurant,
 )
@@ -587,6 +588,75 @@ async def test_new_search_still_works_after_results():
     await fa.handle_text(1, 10, "ar", "مطاعم في دبي")
     await fa.handle_text(1, 10, "ar", "مطاعم في جدة")  # a real new search, not a results-question
     assert areas == ["دبي", "جدة"]
+
+
+def test_looks_like_search():
+    assert _looks_like_search("مطاعم بروست في القاهرة المعادي")
+    assert _looks_like_search("مطاعم فراخ في التجمع التاني")  # "التاني" is part of the area name
+    assert _looks_like_search("مطاعم في جدة")
+    assert _looks_like_search("فراخ في مدينة نصر")  # cuisine + location, no "مطاعم" word
+    assert not _looks_like_search("مفيش منيو المطعم الأول؟")
+    assert not _looks_like_search("أرخص واحد؟")
+    assert not _looks_like_search("لا منيو الاكل")
+
+
+def test_broast_chicken_are_cuisines():
+    assert _cuisine("مطاعم بروست في المعادي") == "chicken"
+    assert _cuisine("مطاعم فراخ") == "chicken"
+    assert _extract_area("مطاعم بروست في القاهرة المعادي") == "القاهرة المعادي"  # cuisine stripped
+
+
+async def test_new_cuisine_city_search_never_returns_old_city():
+    # The bug: "مطاعم بروست في القاهرة المعادي" re-showed the OLD Dubai results.
+    n = FakeNotifier()
+    seen = []
+    dubai = Restaurant(id="n/1", name="Dubai Place", cuisine="italian", address="Dubai",
+                       hours="", maps_url="https://maps/d")  # fmt: skip
+    cairo = Restaurant(id="n/2", name="Cairo Chicken", cuisine="chicken", address="Cairo",
+                       hours="", maps_url="https://maps/c")  # fmt: skip
+
+    async def searcher(q):
+        seen.append((q.area, q.cuisine))
+        return [dubai] if "دبي" in q.area else [cairo]
+
+    fa = RestaurantAssistant(ReminderStore(), n, searcher, clock=_clock)
+    await fa.handle_text(1, 10, "ar", "مطاعم إيطالي في دبي")
+    assert "Dubai Place" in n.texts[-1]
+    n.sent.clear()
+    await fa.handle_text(1, 10, "ar", "مطاعم بروست في القاهرة المعادي")
+    joined = "\n".join(n.texts)
+    assert "Cairo Chicken" in joined and "Dubai Place" not in joined  # NEW place, not old results
+    assert seen[-1][1] == "chicken" and "بروست" not in seen[-1][0]  # بروست recognized + stripped
+
+
+async def test_cuisine_filter_fallback_shows_all_in_area():
+    # "بروست"/"فراخ" might not be an OSM tag: if the filter is empty, show all in the SAME area.
+    n = FakeNotifier()
+    seen = []
+
+    async def searcher(q):
+        seen.append(q.cuisine)
+        return [] if q.cuisine is not None else [_REST]  # cuisine matches nothing; unfiltered does
+
+    fa = RestaurantAssistant(ReminderStore(), n, searcher, clock=_clock)
+    await fa.handle_text(1, 10, "ar", "مطاعم بروست في التجمع الخامس")
+    assert None in seen  # retried without the cuisine filter
+    assert t("ar", "rest_cuisine_unavailable") in n.texts
+    assert "Trattoria Napoli" in "\n".join(n.texts)
+
+
+async def test_owns_text_catches_menu_without_restaurant_word():
+    n = FakeNotifier()
+
+    async def searcher(q):
+        return [_REST]
+
+    fa = RestaurantAssistant(ReminderStore(), n, searcher, clock=_clock)
+    await fa.handle_text(1, 10, "ar", "مطاعم في دبي")  # live results exist
+    assert fa.owns_text(1, "لا منيو الاكل")  # routed to us the first time, not to the LLM
+    assert not fa.owns_text(1, "عايز احجز طيران")  # unrelated text is not stolen
+    await fa.handle_text(1, 10, "ar", "لا منيو الاكل")
+    assert t("ar", "rest_q_menu") in n.texts
 
 
 async def test_deliver_restaurant_reminder():

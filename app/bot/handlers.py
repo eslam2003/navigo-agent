@@ -21,7 +21,7 @@ from app.bot.booking import BookingCoordinator, Buttons
 from app.bot.dialogue import respond
 from app.bot.flight import FlightAssistant, is_flight
 from app.bot.rawdah import RawdahAssistant, has_personal_data, is_rawdah, parse_cancel
-from app.bot.restaurants import RestaurantAssistant, is_restaurant
+from app.bot.restaurants import RestaurantAssistant
 from app.bot.texts import services_list, t
 from app.core.audit import audit
 from app.core.config import get_settings
@@ -547,9 +547,10 @@ async def on_text(
             await flight.handle_text(uid, chat_id, lang, text)
             return
 
-        # Restaurant discovery (Google Places, discovery only). Owns the message when it's waiting
-        # for a follow-up (a city or a reminder time), or when the text asks about restaurants.
-        if restaurants.is_active(uid) or is_restaurant(text):
+        # Restaurant discovery (OpenStreetMap, discovery only). Owns the message when it's waiting
+        # for a follow-up, when the text asks about restaurants, or when it's a question about a
+        # still-live result list (so "لا منيو الاكل" is caught the first time, not sent to the LLM).
+        if restaurants.owns_text(uid, text):
             await restaurants.handle_text(uid, chat_id, lang, text)
             return
         manual = coordinator.prefs.get(uid).lang_source == "manual"

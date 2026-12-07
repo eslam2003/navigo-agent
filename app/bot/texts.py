@@ -332,6 +332,9 @@ T = {
         "rest_no_results": "ملقيتش مطاعم بالمواصفات دي. جرّب منطقة أكبر جنبك أو نوع أكل تاني.",
         "rest_error": "حصل خطأ وأنا بدوّر على المطاعم. جرّب كمان شوية.",
         "rest_cancelled": "تمام، وقفت البحث عن مطاعم. ابعت /restaurants لما تحب تدوّر تاني.",
+        "rest_cuisine_unavailable": (
+            "النوع اللي طلبته مش متسجّل كتصنيف على الخريطة، فجبتلك كل المطاعم في المنطقة دي:"
+        ),
         "rest_q_menu": (
             "مفيش مصدر قانوني لمنيو أو أسعار المطاعم، فمعلش مش قادر أجيبهم 🙏 "
             "بس دي بيانات المطعم ولينك الخريطة، تقدر تفتحه وتشوف المنيو بنفسك:"
@@ -710,6 +713,9 @@ T = {
         "rest_error": "Something went wrong searching restaurants. Try again shortly.",
         "rest_cancelled": "OK, I've stopped the restaurant search. Send /restaurants to search "
         "again.",
+        "rest_cuisine_unavailable": (
+            "That cuisine isn't a tag on the map, so here are all restaurants in the area:"
+        ),
         "rest_q_menu": (
             "There's no legal data source for restaurant menus or prices, so I can't show them 🙏 "
             "Here's the restaurant and its map link — open it to check the menu yourself:"

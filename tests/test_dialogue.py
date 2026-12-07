@@ -323,6 +323,9 @@ async def test_handler_keeps_message_order_and_shows_progress(monkeypatch):
         def is_active(self, uid):  # not a flight/restaurant message, so never called
             return False
 
+        def owns_text(self, uid, text):  # restaurant assistant routing hook
+            return False
+
     flight = _NoAssistant()
     restaurants = _NoAssistant()
     await asyncio.wait_for(
