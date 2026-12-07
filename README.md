@@ -22,6 +22,7 @@ reviewed.
 ![Async](https://img.shields.io/badge/async-aiogram%20%7C%20SQLAlchemy%20%7C%20Playwright-blue)
 ![Docker](https://img.shields.io/badge/Docker-compose%20stack-2496ED?logo=docker&logoColor=white)
 ![Security](https://img.shields.io/badge/security-gitleaks%20%7C%20bandit%20%7C%20pip--audit-informational)
+![License](https://img.shields.io/badge/license-MIT-green)
 
 ---
 
@@ -301,6 +302,13 @@ Logging in with a password in chat is **testing only** and is enforced to work o
 only the encrypted session is saved.
 
 </details>
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE) © 2026 Eslam Abdelaziz. You're free to use, modify, and
+distribute it; please keep the copyright and license notice.
 
 ---
 
